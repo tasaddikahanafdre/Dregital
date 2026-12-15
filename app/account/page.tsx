@@ -149,7 +149,7 @@ function AccountPortalContent() {
       const provData = await provRes.json().catch(() => ({}));
       if (provRes.ok && provData?.google === false) {
         throw new Error(
-          'Google Sign-In is not enabled in Supabase Auth yet. Enable Authentication → Providers → Google in your Supabase Dashboard, or use Email Sign-In / Create Account on the right.'
+          'Google Sign-In is currently unavailable. Please sign in or create an account with Email on the right, or continue shopping as a guest.'
         );
       }
 
@@ -176,7 +176,7 @@ function AccountPortalContent() {
       const msg = err?.message || 'Unable to start Google Sign-In.';
       if (msg.toLowerCase().includes('provider') || msg.toLowerCase().includes('unsupported')) {
         setAuthError(
-          'Google Sign-In is not yet enabled in your Supabase Auth provider settings. You can sign in or create an account with Email below, or enable Google OAuth in Supabase Dashboard.'
+          'Google Sign-In is currently unavailable. Please sign in or create an account with Email on the right, or continue shopping as a guest.'
         );
       } else {
         setAuthError(msg);
