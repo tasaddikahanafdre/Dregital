@@ -291,58 +291,117 @@ function saveData(data: InitialData) {
 }
 
 
+const PRODUCT_CHUNK_SIZE = 250;
+const PRODUCT_CHUNK_PREFIX = 'dregital_products_chunk_';
+
 let cachedStoreData: InitialData | null = null;
 let lastCloudFetchTime = 0;
+let inFlightLoadPromise: Promise<InitialData> | null = null;
+
+async function fetchStoreDatasetFromCloud(): Promise<InitialData | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('store_settings')
+      .select('setting_value')
+      .eq('setting_key', 'dregital_store_dataset')
+      .maybeSingle();
+
+    if (error || !data?.setting_value || typeof data.setting_value !== 'object') {
+      return null;
+    }
+
+    const cloudData = data.setting_value;
+    let products: Product[] = Array.isArray(cloudData.products) ? cloudData.products : [];
+
+    const chunkCount = typeof cloudData.products_chunk_count === 'number'
+      ? cloudData.products_chunk_count
+      : 0;
+
+    if (chunkCount > 0) {
+      const chunkIndices = Array.from({ length: chunkCount }, (_, i) => i);
+      const chunkResults = await Promise.all(
+        chunkIndices.map(async (idx) => {
+          const { data: chunkRow, error: chunkErr } = await supabase
+            .from('store_settings')
+            .select('setting_value')
+            .eq('setting_key', `${PRODUCT_CHUNK_PREFIX}${idx}`)
+            .maybeSingle();
+          if (chunkErr || !Array.isArray(chunkRow?.setting_value)) {
+            return [] as Product[];
+          }
+          return chunkRow.setting_value as Product[];
+        })
+      );
+
+      const chunkedProducts = chunkResults.flat();
+      if (chunkedProducts.length > 0) {
+        if (products.length > 0) {
+          const seen = new Set(chunkedProducts.map(p => p.id));
+          products = [...chunkedProducts, ...products.filter(p => !seen.has(p.id))];
+        } else {
+          products = chunkedProducts;
+        }
+      }
+    }
+
+    return {
+      categories: Array.isArray(cloudData.categories) && cloudData.categories.length > 0 ? cloudData.categories : defaultDataset.categories,
+      products,
+      banners: Array.isArray(cloudData.banners) && cloudData.banners.length > 0 ? cloudData.banners : defaultDataset.banners,
+      deliveryZones: Array.isArray(cloudData.deliveryZones) ? cloudData.deliveryZones : defaultDataset.deliveryZones,
+      orders: Array.isArray(cloudData.orders) ? cloudData.orders : [],
+      pages: Array.isArray(cloudData.pages) && cloudData.pages.length > 0 ? cloudData.pages : defaultDataset.pages,
+      settings: { ...defaultDataset.settings, ...(cloudData.settings || {}) },
+      contactMessages: Array.isArray(cloudData.contactMessages) ? cloudData.contactMessages : [],
+      featured_product_ids: Array.isArray(cloudData.featured_product_ids)
+        ? cloudData.featured_product_ids
+        : (Array.isArray(cloudData.settings?.featured_product_ids) ? cloudData.settings.featured_product_ids : []),
+      featured_category_ids: Array.isArray(cloudData.featured_category_ids)
+        ? cloudData.featured_category_ids
+        : (Array.isArray(cloudData.settings?.featured_category_ids) ? cloudData.settings.featured_category_ids : defaultDataset.featured_category_ids),
+      coupons: Array.isArray(cloudData.coupons) ? cloudData.coupons : defaultDataset.coupons || [],
+      deal_pages: Array.isArray(cloudData.deal_pages) ? cloudData.deal_pages : defaultDataset.deal_pages || [],
+      seo_settings: cloudData.seo_settings && typeof cloudData.seo_settings === 'object' ? { ...defaultSEOSettings, ...cloudData.seo_settings } : defaultSEOSettings,
+      expenses: Array.isArray(cloudData.expenses) ? cloudData.expenses : [],
+    };
+  } catch (e) {
+    console.error('Error loading store dataset from Supabase:', e);
+    return null;
+  }
+}
 
 async function loadDataAsync(): Promise<InitialData> {
   const now = Date.now();
-  if (cachedStoreData && (now - lastCloudFetchTime < 2000)) {
+  if (cachedStoreData && (now - lastCloudFetchTime < 5000)) {
     return cachedStoreData;
   }
 
-  const supabase = getSupabaseAdminClient();
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('store_settings')
-        .select('setting_value')
-        .eq('setting_key', 'dregital_store_dataset')
-        .maybeSingle();
-
-      if (!error && data?.setting_value && typeof data.setting_value === 'object') {
-        const cloudData = data.setting_value;
-        cachedStoreData = {
-          categories: Array.isArray(cloudData.categories) && cloudData.categories.length > 0 ? cloudData.categories : defaultDataset.categories,
-          products: Array.isArray(cloudData.products) ? cloudData.products : [],
-          banners: Array.isArray(cloudData.banners) && cloudData.banners.length > 0 ? cloudData.banners : defaultDataset.banners,
-          deliveryZones: Array.isArray(cloudData.deliveryZones) ? cloudData.deliveryZones : defaultDataset.deliveryZones,
-          orders: Array.isArray(cloudData.orders) ? cloudData.orders : [],
-          pages: Array.isArray(cloudData.pages) && cloudData.pages.length > 0 ? cloudData.pages : defaultDataset.pages,
-          settings: { ...defaultDataset.settings, ...(cloudData.settings || {}) },
-          contactMessages: Array.isArray(cloudData.contactMessages) ? cloudData.contactMessages : [],
-          featured_product_ids: Array.isArray(cloudData.featured_product_ids)
-            ? cloudData.featured_product_ids
-            : (Array.isArray(cloudData.settings?.featured_product_ids) ? cloudData.settings.featured_product_ids : []),
-          featured_category_ids: Array.isArray(cloudData.featured_category_ids)
-            ? cloudData.featured_category_ids
-            : (Array.isArray(cloudData.settings?.featured_category_ids) ? cloudData.settings.featured_category_ids : defaultDataset.featured_category_ids),
-          coupons: Array.isArray(cloudData.coupons) ? cloudData.coupons : defaultDataset.coupons || [],
-          deal_pages: Array.isArray(cloudData.deal_pages) ? cloudData.deal_pages : defaultDataset.deal_pages || [],
-          seo_settings: cloudData.seo_settings && typeof cloudData.seo_settings === 'object' ? { ...defaultSEOSettings, ...cloudData.seo_settings } : defaultSEOSettings,
-          expenses: Array.isArray(cloudData.expenses) ? cloudData.expenses : [],
-        };
-        lastCloudFetchTime = now;
-        return cachedStoreData;
-      }
-    } catch (e) {
-      console.error('Error loading store dataset from Supabase:', e);
-    }
+  if (inFlightLoadPromise) {
+    return inFlightLoadPromise;
   }
 
-  const local = loadData();
-  cachedStoreData = local;
-  lastCloudFetchTime = now;
-  return local;
+  inFlightLoadPromise = (async () => {
+    try {
+      const cloud = await fetchStoreDatasetFromCloud();
+      if (cloud) {
+        cachedStoreData = cloud;
+        lastCloudFetchTime = Date.now();
+        return cloud;
+      }
+
+      const local = loadData();
+      cachedStoreData = local;
+      lastCloudFetchTime = Date.now();
+      return local;
+    } finally {
+      inFlightLoadPromise = null;
+    }
+  })();
+
+  return inFlightLoadPromise;
 }
 
 async function saveDataAsync(data: InitialData): Promise<void> {
@@ -353,11 +412,40 @@ async function saveDataAsync(data: InitialData): Promise<void> {
   const supabase = getSupabaseAdminClient();
   if (supabase) {
     try {
-      await supabase.from('store_settings').upsert({
-        setting_key: 'dregital_store_dataset',
-        setting_value: data,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'setting_key' });
+      const products = Array.isArray(data.products) ? data.products : [];
+      const timestamp = new Date().toISOString();
+
+      if (products.length > PRODUCT_CHUNK_SIZE) {
+        const chunks: Product[][] = [];
+        for (let i = 0; i < products.length; i += PRODUCT_CHUNK_SIZE) {
+          chunks.push(products.slice(i, i + PRODUCT_CHUNK_SIZE));
+        }
+
+        for (let i = 0; i < chunks.length; i += 4) {
+          const batch = chunks.slice(i, i + 4);
+          await Promise.all(
+            batch.map((chunk, offset) =>
+              supabase.from('store_settings').upsert({
+                setting_key: `${PRODUCT_CHUNK_PREFIX}${i + offset}`,
+                setting_value: chunk,
+                updated_at: timestamp
+              }, { onConflict: 'setting_key' })
+            )
+          );
+        }
+
+        await supabase.from('store_settings').upsert({
+          setting_key: 'dregital_store_dataset',
+          setting_value: { ...data, products: [], products_chunk_count: chunks.length },
+          updated_at: timestamp
+        }, { onConflict: 'setting_key' });
+      } else {
+        await supabase.from('store_settings').upsert({
+          setting_key: 'dregital_store_dataset',
+          setting_value: { ...data, products_chunk_count: 0 },
+          updated_at: timestamp
+        }, { onConflict: 'setting_key' });
+      }
     } catch (e) {
       console.error('Failed to sync store dataset to Supabase:', e);
     }

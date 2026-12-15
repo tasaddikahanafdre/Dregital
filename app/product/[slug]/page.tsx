@@ -105,7 +105,7 @@ export default async function ProductDetailPage({ params }: Props) {
               Product Overview & Details
             </h2>
             <div className="text-xs sm:text-sm text-neutral-700 leading-relaxed space-y-3 pt-2">
-              <p>{product.description || product.short_description}</p>
+              <p className="whitespace-pre-line">{product.description || product.short_description}</p>
             </div>
           </div>
 
