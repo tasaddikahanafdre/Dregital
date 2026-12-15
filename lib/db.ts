@@ -296,16 +296,17 @@ const PRODUCT_CHUNK_PREFIX = 'dregital_products_chunk_';
 
 let cachedStoreData: InitialData | null = null;
 let lastCloudFetchTime = 0;
+let lastCloudUpdatedAt: string | null = null;
 let inFlightLoadPromise: Promise<InitialData> | null = null;
 
-async function fetchStoreDatasetFromCloud(): Promise<InitialData | null> {
+async function fetchStoreDatasetFromCloud(): Promise<{ dataset: InitialData; updatedAt: string | null } | null> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) return null;
 
   try {
     const { data, error } = await supabase
       .from('store_settings')
-      .select('setting_value')
+      .select('setting_value, updated_at')
       .eq('setting_key', 'dregital_store_dataset')
       .maybeSingle();
 
@@ -347,7 +348,7 @@ async function fetchStoreDatasetFromCloud(): Promise<InitialData | null> {
       }
     }
 
-    return {
+    const dataset: InitialData = {
       categories: Array.isArray(cloudData.categories) && cloudData.categories.length > 0 ? cloudData.categories : defaultDataset.categories,
       products,
       banners: Array.isArray(cloudData.banners) && cloudData.banners.length > 0 ? cloudData.banners : defaultDataset.banners,
@@ -367,6 +368,7 @@ async function fetchStoreDatasetFromCloud(): Promise<InitialData | null> {
       seo_settings: cloudData.seo_settings && typeof cloudData.seo_settings === 'object' ? { ...defaultSEOSettings, ...cloudData.seo_settings } : defaultSEOSettings,
       expenses: Array.isArray(cloudData.expenses) ? cloudData.expenses : [],
     };
+    return { dataset, updatedAt: typeof data.updated_at === 'string' ? data.updated_at : null };
   } catch (e) {
     console.error('Error loading store dataset from Supabase:', e);
     return null;
@@ -375,7 +377,7 @@ async function fetchStoreDatasetFromCloud(): Promise<InitialData | null> {
 
 async function loadDataAsync(): Promise<InitialData> {
   const now = Date.now();
-  if (cachedStoreData && (now - lastCloudFetchTime < 5000)) {
+  if (cachedStoreData && (now - lastCloudFetchTime < 15000)) {
     return cachedStoreData;
   }
 
@@ -385,11 +387,32 @@ async function loadDataAsync(): Promise<InitialData> {
 
   inFlightLoadPromise = (async () => {
     try {
+      // Fast lightweight version check when cache is already warm
+      if (cachedStoreData && lastCloudUpdatedAt) {
+        const supabase = getSupabaseAdminClient();
+        if (supabase) {
+          try {
+            const { data: metaRow } = await supabase
+              .from('store_settings')
+              .select('updated_at')
+              .eq('setting_key', 'dregital_store_dataset')
+              .maybeSingle();
+            if (metaRow?.updated_at && metaRow.updated_at === lastCloudUpdatedAt) {
+              lastCloudFetchTime = Date.now();
+              return cachedStoreData;
+            }
+          } catch {
+            // Fall through to full load
+          }
+        }
+      }
+
       const cloud = await fetchStoreDatasetFromCloud();
       if (cloud) {
-        cachedStoreData = cloud;
+        cachedStoreData = cloud.dataset;
+        lastCloudUpdatedAt = cloud.updatedAt;
         lastCloudFetchTime = Date.now();
-        return cloud;
+        return cloud.dataset;
       }
 
       const local = loadData();
@@ -405,15 +428,16 @@ async function loadDataAsync(): Promise<InitialData> {
 }
 
 async function saveDataAsync(data: InitialData): Promise<void> {
+  const timestamp = new Date().toISOString();
   cachedStoreData = data;
   lastCloudFetchTime = Date.now();
+  lastCloudUpdatedAt = timestamp;
   saveData(data);
 
   const supabase = getSupabaseAdminClient();
   if (supabase) {
     try {
       const products = Array.isArray(data.products) ? data.products : [];
-      const timestamp = new Date().toISOString();
 
       if (products.length > PRODUCT_CHUNK_SIZE) {
         const chunks: Product[][] = [];

@@ -19,7 +19,16 @@ export default async function HomePage() {
     db.getBanners(false)
   ]);
 
-  const products = featuredProducts.slice(0, 9);
+  const products = featuredProducts.slice(0, 9).map(p => ({
+    ...p,
+    description: undefined,
+    short_description: undefined,
+    specifications: undefined,
+    variants: undefined,
+    images: p.images && p.images.length > 0
+      ? [p.images.find(img => img.is_primary) || p.images[0]]
+      : undefined,
+  }));
 
   return (
     <div className="w-full bg-white text-black min-h-screen flex flex-col justify-between overflow-x-hidden">

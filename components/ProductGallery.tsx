@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { optimizeProductImageUrl, handleProductImageError } from '@/lib/utils';
+import React, { useState, useRef, useEffect } from 'react';
+import { optimizeProductImageUrl, handleProductImageError, retryBrokenImageElement } from '@/lib/utils';
 
 interface ProductGalleryProps {
   images: { id?: string; image_url: string; alt_text?: string | null }[];
@@ -15,6 +15,15 @@ export default function ProductGallery({ images, productName }: ProductGalleryPr
 
   const [activeIndex, setActiveIndex] = useState(0);
   const activeImage = displayImages[activeIndex] || displayImages[0];
+  const mainImgRef = useRef<HTMLImageElement>(null);
+  const activeUrl = optimizeProductImageUrl(activeImage.image_url);
+
+  useEffect(() => {
+    const el = mainImgRef.current;
+    if (el && el.complete && el.naturalWidth === 0) {
+      retryBrokenImageElement(el);
+    }
+  }, [activeUrl]);
 
   return (
     <div className="flex flex-col-reverse md:flex-row gap-4">
@@ -45,7 +54,8 @@ export default function ProductGallery({ images, productName }: ProductGalleryPr
       {/* Main Large Display Image */}
       <div className="flex-1 aspect-square bg-neutral-50 rounded-2xl border border-neutral-200 overflow-hidden relative group">
         <img
-          src={optimizeProductImageUrl(activeImage.image_url)}
+          ref={mainImgRef}
+          src={activeUrl}
           alt={activeImage.alt_text || productName}
           decoding="async"
           onError={handleProductImageError}

@@ -72,38 +72,23 @@ export function formatDate(dateString?: string): string {
 }
 
 /**
- * Normalizes and optimizes product image URLs.
- * Converts heavy 1-2MB raw PNG/JPG URLs on img.mohasagor.com to their
- * CDN-compressed WebP equivalents (~15x smaller, identical visual quality).
+ * Normalizes product image URLs (preserving verified CDN/storage URLs without guessing _webp paths).
  */
 export function optimizeProductImageUrl(rawUrl?: string | null): string {
   if (!rawUrl || typeof rawUrl !== 'string') return '/placeholder.svg';
   const trimmed = rawUrl.trim();
   if (!trimmed) return '/placeholder.svg';
 
-  const normalized =
-    trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')
-      ? trimmed
-      : `/${trimmed}`;
-
-  const mohasagorMatch = normalized.match(
-    /^https:\/\/img\.mohasagor\.com\/(images\/[^?#]+\.(?:jpe?g|png))$/i
-  );
-  if (mohasagorMatch) {
-    return `https://img.mohasagor.com/_webp/${mohasagorMatch[1]}.webp`;
-  }
-
-  return normalized;
+  return trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')
+    ? trimmed
+    : `/${trimmed}`;
 }
 
 /**
- * Multi-stage resilient image error handler:
- * 1. _webp/*.webp -> raw img.mohasagor.com/images/*
- * 2. img.mohasagor.com/images/* -> mohasagor.com/public/storage/images/*
- * 3. Final fallback -> /placeholder.svg
+ * Multi-stage resilient image error handler for HTMLImageElement elements
+ * (handles both live onError events and post-SSR hydration broken-image checks).
  */
-export function handleProductImageError(e: SyntheticEvent<HTMLImageElement>) {
-  const target = e.currentTarget;
+export function retryBrokenImageElement(target: HTMLImageElement) {
   const src = target.getAttribute('src') || '';
   const step = target.dataset.fbStep || '';
 
@@ -127,6 +112,10 @@ export function handleProductImageError(e: SyntheticEvent<HTMLImageElement>) {
     target.dataset.fbStep = 'placeholder';
     target.src = '/placeholder.svg';
   }
+}
+
+export function handleProductImageError(e: SyntheticEvent<HTMLImageElement>) {
+  retryBrokenImageElement(e.currentTarget);
 }
 
 /**

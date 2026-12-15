@@ -1,12 +1,12 @@
 'use client';
 
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { ShoppingBag, Heart } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { useCart } from '@/lib/CartContext';
 import { useWishlist } from '@/lib/WishlistContext';
-import { formatPrice, calculateDiscount, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
+import { formatPrice, calculateDiscount, getProductPrimaryImage, handleProductImageError, retryBrokenImageElement } from '@/lib/utils';
 
 interface ProductCardProps {
   product: Product;
@@ -15,12 +15,21 @@ interface ProductCardProps {
 export default function ProductCard({ product }: ProductCardProps) {
   const { addToCart } = useCart();
   const { toggleWishlist, isInWishlist } = useWishlist();
+  const imgRef = useRef<HTMLImageElement>(null);
 
   const discount = calculateDiscount(product.price, product.original_price);
   const inWishlist = isInWishlist(product.id);
   const isOutOfStock = product.stock_quantity <= 0;
 
   const imageUrl = getProductPrimaryImage(product);
+
+  // Catch any SSR-hydrated image that failed before React attached onError
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth === 0) {
+      retryBrokenImageElement(el);
+    }
+  }, [imageUrl]);
 
   return (
     <div className="group relative bg-white border border-neutral-200 rounded-lg overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-neutral-400 hover:shadow-md">
@@ -30,6 +39,7 @@ export default function ProductCard({ product }: ProductCardProps) {
         <Link href={`/product/${product.slug}`} className="block w-full h-full">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
+            ref={imgRef}
             src={imageUrl}
             alt={product.name}
             loading="lazy"

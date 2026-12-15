@@ -44,6 +44,8 @@ export default function RootLayout({
       <head>
         <link rel="preconnect" href="https://img.mohasagor.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://img.mohasagor.com" />
+        <link rel="preconnect" href="https://gdsmcwwewgtdqqhgxkpu.supabase.co" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://gdsmcwwewgtdqqhgxkpu.supabase.co" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
