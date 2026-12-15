@@ -5,7 +5,6 @@ import { db } from '@/lib/db';
 import ProductCard from '@/components/ProductCard';
 import CategorySlider from '@/components/CategorySlider';
 import HeroSlider from '@/components/HeroSlider';
-import RecommendedSection from '@/components/RecommendedSection';
 
 export const metadata: Metadata = {
   title: 'Dregital',
@@ -94,9 +93,6 @@ export default async function HomePage() {
             MORE
           </Link>
         </section>
-
-        {/* 7. PERSONALIZED RECOMMENDATIONS (Shown only when user has purchase or view history) */}
-        <RecommendedSection />
 
       </div>
     </div>

@@ -22,8 +22,7 @@ import {
   BarChart3,
   Ticket,
   Flame,
-  Globe,
-  Users
+  Globe
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -101,7 +100,6 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
     { name: 'Categories', href: '/admin/categories', icon: FolderTree },
     { name: 'Banners (16:9)', href: '/admin/banners', icon: ImageIcon },
     { name: 'Orders', href: '/admin/orders', icon: ShoppingBag },
-    { name: 'Customers', href: '/admin/customers', icon: Users },
     { name: 'Inventory', href: '/admin/inventory', icon: Layers },
     { name: 'Store Settings', href: '/admin/settings', icon: Settings },
   ];

@@ -3,8 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Search, ShoppingBag, X, Loader2, ArrowRight, User } from 'lucide-react';
-import { getSupabaseAuthBrowserClient } from '@/lib/supabase';
+import { Search, ShoppingBag, X, Loader2, ArrowRight } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
 import { Product } from '@/lib/types';
 import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
@@ -129,7 +128,6 @@ export default function Header() {
   const [liveTotal, setLiveTotal] = useState(0);
   const [searching, setSearching] = useState(false);
   const [hasCustomLogo, setHasCustomLogo] = useState<boolean>(false);
-  const [isCustomerSignedIn, setIsCustomerSignedIn] = useState<boolean>(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const prefetchedProductSlugsRef = useRef<Set<string>>(new Set());
@@ -170,14 +168,6 @@ export default function Header() {
         }
       })
       .catch(() => {});
-
-    // Check optional customer auth session in cookies cleanly
-    const supabase = getSupabaseAuthBrowserClient();
-    if (supabase) {
-      supabase.auth.getSession().then(({ data }) => {
-        setIsCustomerSignedIn(Boolean(data?.session?.user));
-      }).catch(() => {});
-    }
   }, []);
 
   useEffect(() => {
@@ -257,7 +247,7 @@ export default function Header() {
       <div className="relative w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 flex items-center justify-between">
         
         {/* Left balance spacer */}
-        <div className="w-24 sm:w-36 flex items-center justify-start" />
+        <div className="w-20 sm:w-28 flex items-center justify-start" />
 
         {/* Centered Large Logo (Displays logo.png if present, otherwise fallback text "DREGITAL") */}
         <div className="absolute left-1/2 -translate-x-1/2 text-center flex items-center justify-center">
@@ -267,7 +257,7 @@ export default function Header() {
               <img
                 src="/api/logo"
                 alt="Store Logo"
-                className="h-8 sm:h-12 md:h-14 w-auto max-w-[165px] sm:max-w-[260px] md:max-w-[320px] object-contain select-none"
+                className="h-8 sm:h-12 md:h-14 w-auto max-w-[180px] sm:max-w-[260px] md:max-w-[320px] object-contain select-none"
                 onError={() => setHasCustomLogo(false)}
               />
             ) : (
@@ -278,20 +268,8 @@ export default function Header() {
           </Link>
         </div>
 
-        {/* Right side: Account, Shopping Bag and Search icons */}
-        <div className="w-24 sm:w-36 flex items-center justify-end gap-1.5 sm:gap-3">
-          <Link
-            href="/account"
-            className="relative p-1.5 text-black hover:opacity-70 transition-opacity focus:outline-hidden"
-            aria-label="Account & Orders"
-            title={isCustomerSignedIn ? 'My Account & Orders' : 'Account / Sign In (Optional)'}
-          >
-            <User className="w-5 h-5 sm:w-6 sm:h-6 stroke-[1.7]" />
-            {isCustomerSignedIn && (
-              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" />
-            )}
-          </Link>
-
+        {/* Right side: Shopping Bag and Search icons */}
+        <div className="w-20 sm:w-28 flex items-center justify-end gap-3 sm:gap-4">
           <button
             onClick={() => setIsCartOpen(true)}
             className="relative p-1.5 text-black hover:opacity-70 transition-opacity focus:outline-hidden"

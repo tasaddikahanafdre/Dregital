@@ -2,18 +2,34 @@
 
 import React, { useState, useEffect } from 'react';
 import { Cookie, X } from 'lucide-react';
-import {
-  COOKIE_CONSENT_KEY,
-  CookieConsentValue,
-  getBrowserCookie,
-  setBrowserCookie,
-} from '@/lib/customerCookies';
+
+const COOKIE_CONSENT_KEY = 'dregital_cookie_consent';
+
+type CookieConsentValue = 'all' | 'essential';
+
+function getCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const target = `${name}=`;
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(target)) {
+      return decodeURIComponent(trimmed.slice(target.length));
+    }
+  }
+  return null;
+}
+
+function setCookie(name: string, value: string, maxAgeSeconds = 60 * 60 * 24 * 365) {
+  if (typeof document === 'undefined') return;
+  const secure = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax${secure}`;
+}
 
 export default function CookieConsentBanner() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    const existing = getBrowserCookie(COOKIE_CONSENT_KEY);
+    const existing = getCookie(COOKIE_CONSENT_KEY);
     if (!existing) {
       const timer = setTimeout(() => setVisible(true), 800);
       return () => clearTimeout(timer);
@@ -21,7 +37,7 @@ export default function CookieConsentBanner() {
   }, []);
 
   const handleChoice = (choice: CookieConsentValue) => {
-    setBrowserCookie(COOKIE_CONSENT_KEY, choice, 60 * 60 * 24 * 365);
+    setCookie(COOKIE_CONSENT_KEY, choice);
     setVisible(false);
   };
 
@@ -36,7 +52,7 @@ export default function CookieConsentBanner() {
       <div className="flex items-start justify-between gap-2 mb-2">
         <div className="flex items-center gap-1.5 font-bold text-black">
           <Cookie className="w-3.5 h-3.5 shrink-0" />
-          <span>Cookies &amp; Personalization</span>
+          <span>Cookies</span>
         </div>
         <button
           type="button"
@@ -48,7 +64,7 @@ export default function CookieConsentBanner() {
         </button>
       </div>
       <p className="text-[11px] text-neutral-500 leading-relaxed mb-3">
-        We use cookies to keep you optionally signed in, remember your checkout details, and recommend products from your browsing &amp; orders.
+        We use cookies to keep your shopping bag working smoothly and remember your preferences.
       </p>
       <div className="flex items-center gap-2">
         <button
