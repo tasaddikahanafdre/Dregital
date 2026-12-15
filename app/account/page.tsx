@@ -145,6 +145,14 @@ function AccountPortalContent() {
     setAuthNotice('');
     setGoogleLoading(true);
     try {
+      const provRes = await fetch('/api/account/providers', { cache: 'no-store' });
+      const provData = await provRes.json().catch(() => ({}));
+      if (provRes.ok && provData?.google === false) {
+        throw new Error(
+          'Google Sign-In is not enabled in Supabase Auth yet. Enable Authentication → Providers → Google in your Supabase Dashboard, or use Email Sign-In / Create Account on the right.'
+        );
+      }
+
       const supabase = getSupabaseAuthBrowserClient();
       if (!supabase) {
         throw new Error('Authentication service is not configured.');
