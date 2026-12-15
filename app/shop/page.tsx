@@ -36,11 +36,11 @@ function ShopContent() {
       });
   }, []);
 
-  // Fetch initial batch of products with filters
+  // Fetch initial batch of products with filters (35 at a time)
   useEffect(() => {
     setLoading(true);
     const params = new URLSearchParams();
-    params.set('limit', '24');
+    params.set('limit', '35');
     params.set('summary', 'true');
     if (search) params.set('search', search);
     if (selectedCategory) params.set('category', selectedCategory);
@@ -133,6 +133,7 @@ function ShopContent() {
               categorySlug={selectedCategory || undefined}
               search={search || undefined}
               sortBy={sortBy || undefined}
+              batchSize={35}
               gridClassName="grid grid-cols-2 gap-3 sm:gap-6 lg:gap-8"
               gridSectionClassName="w-full"
               buttonSectionClassName="w-full flex justify-center pt-8 sm:pt-10 pb-4"

@@ -14,7 +14,11 @@ export async function GET(request: NextRequest) {
     const sortBy = (searchParams.get('sortBy') as any) || 'newest';
     const isAll = searchParams.get('all') === 'true';
     const isSummary = searchParams.get('summary') === 'true';
-    const limit = isAll ? undefined : (searchParams.get('limit') ? Number(searchParams.get('limit')) : 24);
+    const excludeIdsParam = searchParams.get('excludeIds');
+    const excludeIds = excludeIdsParam
+      ? excludeIdsParam.split(',').map(id => id.trim()).filter(Boolean)
+      : undefined;
+    const limit = isAll ? undefined : (searchParams.get('limit') ? Number(searchParams.get('limit')) : 35);
     const offset = searchParams.get('offset') ? Number(searchParams.get('offset')) : 0;
 
     const result = await db.getProducts({
@@ -27,7 +31,8 @@ export async function GET(request: NextRequest) {
       maxPrice,
       sortBy,
       limit,
-      offset
+      offset,
+      excludeIds
     });
 
     if (isSummary) {

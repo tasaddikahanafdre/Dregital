@@ -377,6 +377,7 @@ export const db = {
     limit?: number;
     offset?: number;
     includeInactive?: boolean;
+    excludeIds?: string[];
   } = {}): Promise<{ products: Product[]; total: number }> {
     const store = await loadDataAsync();
     let list = [...store.products];
@@ -384,6 +385,11 @@ export const db = {
     // Filter inactive products unless requested (e.g., in admin dashboard)
     if (!options.includeInactive) {
       list = list.filter(p => p.is_active !== false);
+    }
+
+    if (options.excludeIds && options.excludeIds.length > 0) {
+      const excluded = new Set(options.excludeIds);
+      list = list.filter(p => !excluded.has(p.id));
     }
 
     if (options.categorySlug) {

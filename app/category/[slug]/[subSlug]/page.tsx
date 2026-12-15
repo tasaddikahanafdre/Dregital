@@ -22,7 +22,7 @@ export default async function SubcategoryPage({ params }: Props) {
     notFound();
   }
 
-  const productsResult = await db.getProducts({ categorySlug: subSlug, limit: 24 });
+  const productsResult = await db.getProducts({ categorySlug: subSlug, limit: 35 });
   const products = productsResult.products;
   const totalProducts = productsResult.total;
 
@@ -53,6 +53,7 @@ export default async function SubcategoryPage({ params }: Props) {
         initialProducts={products}
         totalCount={totalProducts}
         categorySlug={subSlug}
+        batchSize={35}
         gridClassName="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6"
         gridSectionClassName="w-full"
         buttonSectionClassName="w-full flex justify-center pt-8 sm:pt-10 pb-4"

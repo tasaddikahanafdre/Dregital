@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Loader2 } from 'lucide-react';
 import ProductCard from '@/components/ProductCard';
 import { Product } from '@/lib/types';
@@ -11,13 +11,15 @@ interface LoadMoreProductGridProps {
   categorySlug?: string;
   search?: string;
   sortBy?: string;
+  excludeInitialIds?: boolean;
+  batchSize?: number;
   gridClassName: string;
   gridSectionClassName?: string;
   buttonSectionClassName?: string;
   emptyState?: React.ReactNode;
 }
 
-const PROGRESSIVE_BATCH_SIZE = 48;
+const DEFAULT_BATCH_SIZE = 35;
 
 export default function LoadMoreProductGrid({
   initialProducts,
@@ -25,115 +27,86 @@ export default function LoadMoreProductGrid({
   categorySlug,
   search,
   sortBy,
+  excludeInitialIds = false,
+  batchSize = DEFAULT_BATCH_SIZE,
   gridClassName,
   gridSectionClassName = 'w-full',
   buttonSectionClassName = 'w-full flex justify-center pt-2 pb-6',
   emptyState,
 }: LoadMoreProductGridProps) {
   const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [nextOffset, setNextOffset] = useState<number>(
+    excludeInitialIds ? 0 : initialProducts.length
+  );
+  const [hasMore, setHasMore] = useState<boolean>(
+    initialProducts.length < totalCount
+  );
   const [loading, setLoading] = useState(false);
-  const [loadedAll, setLoadedAll] = useState(initialProducts.length >= totalCount);
   const [error, setError] = useState<string | null>(null);
-  const rafRef = useRef<number | null>(null);
 
-  // Sync if props change (e.g. filters on /shop)
+  const initialIdsParam = useMemo(
+    () => (excludeInitialIds ? initialProducts.map(p => p.id).join(',') : ''),
+    [excludeInitialIds, initialProducts]
+  );
+
+  // Sync if props change (e.g. filters on /shop or navigation)
   useEffect(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
     setProducts(initialProducts);
-    setLoadedAll(initialProducts.length >= totalCount);
+    setNextOffset(excludeInitialIds ? 0 : initialProducts.length);
+    setHasMore(initialProducts.length < totalCount);
     setLoading(false);
     setError(null);
-  }, [initialProducts, totalCount, categorySlug, search, sortBy]);
-
-  // Cleanup animation frames on unmount
-  useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-      }
-    };
-  }, []);
-
-  const appendProgressively = (remaining: Product[]) => {
-    if (remaining.length === 0) {
-      setLoadedAll(true);
-      setLoading(false);
-      return;
-    }
-
-    const firstChunk = remaining.slice(0, PROGRESSIVE_BATCH_SIZE);
-    let cursor = PROGRESSIVE_BATCH_SIZE;
-
-    setProducts(prev => {
-      const seen = new Set(prev.map(p => p.id));
-      const uniqueChunk = firstChunk.filter(p => !seen.has(p.id));
-      return [...prev, ...uniqueChunk];
-    });
-
-    if (cursor >= remaining.length) {
-      setLoadedAll(true);
-      setLoading(false);
-      return;
-    }
-
-    const step = () => {
-      const nextChunk = remaining.slice(cursor, cursor + PROGRESSIVE_BATCH_SIZE);
-      cursor += PROGRESSIVE_BATCH_SIZE;
-
-      setProducts(prev => {
-        const seen = new Set(prev.map(p => p.id));
-        const uniqueChunk = nextChunk.filter(p => !seen.has(p.id));
-        return [...prev, ...uniqueChunk];
-      });
-
-      if (cursor < remaining.length) {
-        rafRef.current = requestAnimationFrame(step);
-      } else {
-        rafRef.current = null;
-        setLoadedAll(true);
-        setLoading(false);
-      }
-    };
-
-    rafRef.current = requestAnimationFrame(step);
-  };
+  }, [initialProducts, totalCount, categorySlug, search, sortBy, excludeInitialIds]);
 
   const handleLoadMore = async () => {
-    if (loading || loadedAll) return;
+    if (loading || !hasMore) return;
     setLoading(true);
     setError(null);
 
     try {
       const params = new URLSearchParams();
-      params.set('all', 'true');
+      params.set('limit', String(batchSize));
+      params.set('offset', String(nextOffset));
       params.set('summary', 'true');
+      if (excludeInitialIds && initialIdsParam) {
+        params.set('excludeIds', initialIdsParam);
+      }
       if (categorySlug) params.set('category', categorySlug);
       if (search) params.set('search', search);
       if (sortBy) params.set('sortBy', sortBy);
 
       const res = await fetch(`/api/products?${params.toString()}`);
       if (!res.ok) {
-        throw new Error('Failed to load remaining products');
+        throw new Error('Failed to load more products');
       }
 
       const data = await res.json();
       const fetched: Product[] = Array.isArray(data?.products) ? data.products : [];
+      const serverTotal: number = typeof data?.total === 'number' ? data.total : totalCount;
 
-      const existingIds = new Set(products.map(p => p.id));
-      const remaining = fetched.filter(p => !existingIds.has(p.id));
+      if (fetched.length === 0) {
+        setHasMore(false);
+        return;
+      }
 
-      appendProgressively(remaining);
+      setProducts(prev => {
+        const seen = new Set(prev.map(p => p.id));
+        const uniqueNew = fetched.filter(p => !seen.has(p.id));
+        return [...prev, ...uniqueNew];
+      });
+
+      const updatedOffset = nextOffset + fetched.length;
+      setNextOffset(updatedOffset);
+      setHasMore(updatedOffset < serverTotal);
     } catch (err) {
       console.error('Load more products error:', err);
-      setError('Could not load remaining products. Please try again.');
+      setError('Could not load more products. Please try again.');
+    } finally {
       setLoading(false);
     }
   };
 
-  const showMoreButton = !loadedAll && products.length > 0;
+  const showMoreButton = hasMore && products.length > 0;
 
   return (
     <>

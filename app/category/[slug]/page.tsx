@@ -19,9 +19,9 @@ export default async function CategoryPage({ params }: Props) {
     notFound();
   }
 
-  // Get initial products in this category + total count
+  // Get initial products in this category + total count (35 at a time)
   const [productsResult, allCategories] = await Promise.all([
-    db.getProducts({ categorySlug: slug, limit: 24 }),
+    db.getProducts({ categorySlug: slug, limit: 35 }),
     db.getCategories(true)
   ]);
 
@@ -74,6 +74,7 @@ export default async function CategoryPage({ params }: Props) {
           initialProducts={products}
           totalCount={totalProducts}
           categorySlug={slug}
+          batchSize={35}
           gridClassName="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6 lg:gap-8"
           gridSectionClassName="w-full"
           buttonSectionClassName="w-full flex justify-center pt-8 sm:pt-10 pb-4"

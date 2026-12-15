@@ -44,10 +44,12 @@ export default async function HomePage() {
           <CategorySlider categories={categories} />
         </section>
 
-        {/* 5 & 6. PRODUCT GRID (initial 3x3 Featured Products) + MORE BUTTON (loads all remaining products) */}
+        {/* 5 & 6. PRODUCT GRID (initial 3x3 Featured Products) + MORE BUTTON (loads 35 products at a time) */}
         <LoadMoreProductGrid
           initialProducts={products}
           totalCount={totalProducts}
+          excludeInitialIds={true}
+          batchSize={35}
           gridClassName="grid grid-cols-3 gap-2 sm:gap-6 lg:gap-8"
           gridSectionClassName="w-full"
           buttonSectionClassName="w-full flex justify-center pt-2 pb-6"
