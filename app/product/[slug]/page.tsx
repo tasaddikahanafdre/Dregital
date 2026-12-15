@@ -1,7 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ChevronRight, Shield, Award, CheckCircle } from 'lucide-react';
+import { unstable_cache } from 'next/cache';
+import { ChevronRight } from 'lucide-react';
 import { db } from '@/lib/db';
 import ProductGallery from '@/components/ProductGallery';
 import ProductPurchaseSection from '@/components/ProductPurchaseSection';
@@ -11,16 +12,17 @@ interface Props {
   params: Promise<{ slug: string }>;
 }
 
-export const revalidate = 60;
-export const dynamicParams = true;
+export const dynamic = 'force-dynamic';
 
-export async function generateStaticParams() {
-  return [];
-}
+const getCachedProductDetail = unstable_cache(
+  async (slug: string) => db.getProductDetailWithRelated(slug, 4),
+  ['product-detail-v1'],
+  { revalidate: 60, tags: ['products'] }
+);
 
 export default async function ProductDetailPage({ params }: Props) {
   const { slug } = await params;
-  const { product, relatedProducts: rawRelated } = await db.getProductDetailWithRelated(slug, 4);
+  const { product, relatedProducts: rawRelated } = await getCachedProductDetail(slug);
 
   if (!product) {
     notFound();
