@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Search, ShoppingBag, X, Loader2, ArrowRight } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
 import { Product } from '@/lib/types';
-import { formatPrice, getProductPrimaryImage } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 export default function Header() {
   const router = useRouter();
@@ -253,10 +253,10 @@ export default function Header() {
                             <img
                               src={getProductPrimaryImage(p)}
                               alt={p.name}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
-                              onError={(e) => {
-                                (e.currentTarget as HTMLImageElement).src = '/placeholder.svg';
-                              }}
+                              onError={handleProductImageError}
                             />
                           </div>
                           <div className="flex-1 min-w-0">

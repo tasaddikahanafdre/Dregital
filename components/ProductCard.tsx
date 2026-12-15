@@ -6,7 +6,7 @@ import { ShoppingBag, Heart } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { useCart } from '@/lib/CartContext';
 import { useWishlist } from '@/lib/WishlistContext';
-import { formatPrice, calculateDiscount, getProductPrimaryImage } from '@/lib/utils';
+import { formatPrice, calculateDiscount, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 interface ProductCardProps {
   product: Product;
@@ -35,13 +35,7 @@ export default function ProductCard({ product }: ProductCardProps) {
             loading="lazy"
             decoding="async"
             className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-            onError={(e) => {
-              const target = e.currentTarget;
-              if (!target.dataset.fallback) {
-                target.dataset.fallback = 'true';
-                target.src = '/placeholder.svg';
-              }
-            }}
+            onError={handleProductImageError}
           />
         </Link>
 

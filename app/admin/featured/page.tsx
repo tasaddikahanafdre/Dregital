@@ -23,7 +23,7 @@ import {
   Info
 } from 'lucide-react';
 import { Product, Category } from '@/lib/types';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 import { getCategoryIconUrl } from '@/lib/categoryIcons';
 import Link from 'next/link';
 
@@ -438,9 +438,7 @@ export default function FeaturedManagementPage() {
                 }
 
                 // Primary image fallback
-                const imageUrl = product.image_url || 
-                  (product.images && product.images[0]?.image_url) || 
-                  '/placeholder.png';
+                const imageUrl = getProductPrimaryImage(product);
 
                 return (
                   <div
@@ -496,10 +494,10 @@ export default function FeaturedManagementPage() {
                         <img
                           src={imageUrl}
                           alt={product.name}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).src = '/placeholder.png';
-                          }}
+                          onError={handleProductImageError}
                         />
                       </div>
 
@@ -841,9 +839,7 @@ export default function FeaturedManagementPage() {
                     const isAlreadyAssigned = alreadySlot !== -1;
                     const isCurrentSlot = alreadySlot === selectedSlotIndex;
 
-                    const imageUrl = product.image_url || 
-                      (product.images && product.images[0]?.image_url) || 
-                      '/placeholder.png';
+                    const imageUrl = getProductPrimaryImage(product);
 
                     return (
                       <div
@@ -861,10 +857,10 @@ export default function FeaturedManagementPage() {
                             <img
                               src={imageUrl}
                               alt={product.name}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
-                              onError={(e) => {
-                                (e.currentTarget as HTMLImageElement).src = '/placeholder.png';
-                              }}
+                              onError={handleProductImageError}
                             />
                           </div>
 

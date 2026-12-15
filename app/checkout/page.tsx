@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
 import { BANGLADESH_DISTRICTS } from '@/lib/bangladeshDistricts';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -406,8 +406,11 @@ export default function CheckoutPage() {
                 return (
                   <div key={item.id} className="pt-2.5 first:pt-0 flex items-center justify-between gap-3">
                     <img
-                      src={item.product.image_url || 'https://images.unsplash.com/photo-1550009158-9ebf69173e03?w=80'}
+                      src={getProductPrimaryImage(item.product)}
                       alt={item.product.name}
+                      loading="lazy"
+                      decoding="async"
+                      onError={handleProductImageError}
                       className="w-10 h-10 object-cover rounded border border-neutral-200 shrink-0"
                     />
                     <div className="flex-1 min-w-0">

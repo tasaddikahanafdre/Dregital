@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
 import { useWishlist } from '@/lib/WishlistContext';
-import { formatPrice, calculateDiscount } from '@/lib/utils';
+import { formatPrice, calculateDiscount, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 export default function CartPage() {
   const {
@@ -262,16 +262,12 @@ export default function CartPage() {
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={item.product.image_url || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=200'}
+                      src={getProductPrimaryImage(item.product)}
                       alt={item.product.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
-                      onError={(e) => {
-                        const target = e.currentTarget;
-                        if (!target.dataset.fallback) {
-                          target.dataset.fallback = 'true';
-                          target.src = 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=200';
-                        }
-                      }}
+                      onError={handleProductImageError}
                     />
                   </Link>
 
@@ -597,16 +593,12 @@ export default function CartPage() {
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={item.product.image_url || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=200'}
+                            src={getProductPrimaryImage(item.product)}
                             alt={item.product.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            onError={(e) => {
-                              const target = e.currentTarget;
-                              if (!target.dataset.fallback) {
-                                target.dataset.fallback = 'true';
-                                target.src = 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=200';
-                              }
-                            }}
+                            onError={handleProductImageError}
                           />
                         </Link>
 

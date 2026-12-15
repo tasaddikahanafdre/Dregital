@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ProductImage } from '@/lib/types';
+import { optimizeProductImageUrl, handleProductImageError } from '@/lib/utils';
 
 interface ProductGalleryProps {
   images: { id?: string; image_url: string; alt_text?: string | null }[];
@@ -10,7 +10,7 @@ interface ProductGalleryProps {
 
 export default function ProductGallery({ images, productName }: ProductGalleryProps) {
   const displayImages = images.length > 0 ? images : [
-    { image_url: 'https://images.unsplash.com/photo-1550009158-9ebf69173e03?w=800' }
+    { image_url: '/placeholder.svg' }
   ];
 
   const [activeIndex, setActiveIndex] = useState(0);
@@ -30,8 +30,11 @@ export default function ProductGallery({ images, productName }: ProductGalleryPr
               }`}
             >
               <img
-                src={img.image_url}
+                src={optimizeProductImageUrl(img.image_url)}
                 alt={`${productName} thumbnail ${idx + 1}`}
+                loading="lazy"
+                decoding="async"
+                onError={handleProductImageError}
                 className="w-full h-full object-cover"
               />
             </button>
@@ -42,8 +45,10 @@ export default function ProductGallery({ images, productName }: ProductGalleryPr
       {/* Main Large Display Image */}
       <div className="flex-1 aspect-square bg-neutral-50 rounded-2xl border border-neutral-200 overflow-hidden relative group">
         <img
-          src={activeImage.image_url}
+          src={optimizeProductImageUrl(activeImage.image_url)}
           alt={activeImage.alt_text || productName}
+          decoding="async"
+          onError={handleProductImageError}
           className="w-full h-full object-contain p-4 group-hover:scale-105 transition-transform duration-300"
         />
       </div>

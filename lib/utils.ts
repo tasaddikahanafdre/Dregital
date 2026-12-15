@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
+import type { SyntheticEvent } from 'react';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -71,6 +72,64 @@ export function formatDate(dateString?: string): string {
 }
 
 /**
+ * Normalizes and optimizes product image URLs.
+ * Converts heavy 1-2MB raw PNG/JPG URLs on img.mohasagor.com to their
+ * CDN-compressed WebP equivalents (~15x smaller, identical visual quality).
+ */
+export function optimizeProductImageUrl(rawUrl?: string | null): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '/placeholder.svg';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '/placeholder.svg';
+
+  const normalized =
+    trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')
+      ? trimmed
+      : `/${trimmed}`;
+
+  const mohasagorMatch = normalized.match(
+    /^https:\/\/img\.mohasagor\.com\/(images\/[^?#]+\.(?:jpe?g|png))$/i
+  );
+  if (mohasagorMatch) {
+    return `https://img.mohasagor.com/_webp/${mohasagorMatch[1]}.webp`;
+  }
+
+  return normalized;
+}
+
+/**
+ * Multi-stage resilient image error handler:
+ * 1. _webp/*.webp -> raw img.mohasagor.com/images/*
+ * 2. img.mohasagor.com/images/* -> mohasagor.com/public/storage/images/*
+ * 3. Final fallback -> /placeholder.svg
+ */
+export function handleProductImageError(e: SyntheticEvent<HTMLImageElement>) {
+  const target = e.currentTarget;
+  const src = target.getAttribute('src') || '';
+  const step = target.dataset.fbStep || '';
+
+  const webpPrefix = 'https://img.mohasagor.com/_webp/';
+  const cdnPrefix = 'https://img.mohasagor.com/';
+  const originStorage = 'https://mohasagor.com/public/storage/';
+
+  if (!step && src.startsWith(webpPrefix) && src.toLowerCase().endsWith('.webp')) {
+    target.dataset.fbStep = 'raw';
+    target.src = `${cdnPrefix}${src.slice(webpPrefix.length, -5)}`;
+    return;
+  }
+
+  if (step !== 'storage' && step !== 'placeholder' && src.startsWith(`${cdnPrefix}images/`)) {
+    target.dataset.fbStep = 'storage';
+    target.src = `${originStorage}${src.slice(cdnPrefix.length)}`;
+    return;
+  }
+
+  if (step !== 'placeholder') {
+    target.dataset.fbStep = 'placeholder';
+    target.src = '/placeholder.svg';
+  }
+}
+
+/**
  * Safely resolves the primary thumbnail/image URL for any product record,
  * supporting string image_url, ProductImage[] objects with is_primary flags,
  * string arrays, relative paths, and clean fallback placeholder.
@@ -80,11 +139,7 @@ export function getProductPrimaryImage(product?: any): string {
 
   // 1. Direct product.image_url string
   if (typeof product.image_url === 'string' && product.image_url.trim()) {
-    const url = product.image_url.trim();
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('/')) {
-      return url;
-    }
-    return `/${url}`;
+    return optimizeProductImageUrl(product.image_url);
   }
 
   // 2. Images array
@@ -92,21 +147,18 @@ export function getProductPrimaryImage(product?: any): string {
     // 2a. Check for explicitly marked primary image object
     const primaryObj = product.images.find((img: any) => img && typeof img === 'object' && img.is_primary);
     if (primaryObj?.image_url && typeof primaryObj.image_url === 'string' && primaryObj.image_url.trim()) {
-      const url = primaryObj.image_url.trim();
-      return url.startsWith('http://') || url.startsWith('https://') || url.startsWith('/') ? url : `/${url}`;
+      return optimizeProductImageUrl(primaryObj.image_url);
     }
 
     // 2b. Check first entry
     const first = product.images[0];
     if (typeof first === 'string' && first.trim()) {
-      const url = first.trim();
-      return url.startsWith('http://') || url.startsWith('https://') || url.startsWith('/') ? url : `/${url}`;
+      return optimizeProductImageUrl(first);
     }
     if (first && typeof first === 'object') {
       const rawUrl = first.image_url || first.url;
       if (typeof rawUrl === 'string' && rawUrl.trim()) {
-        const url = rawUrl.trim();
-        return url.startsWith('http://') || url.startsWith('https://') || url.startsWith('/') ? url : `/${url}`;
+        return optimizeProductImageUrl(rawUrl);
       }
     }
   }

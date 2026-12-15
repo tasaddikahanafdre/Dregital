@@ -15,7 +15,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
-import { formatPrice, getProductPrimaryImage } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 import { DealPage, Product } from '@/lib/types';
 
 interface ResolvedDealProduct {
@@ -251,10 +251,10 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                     <img
                       src={imageUrl}
                       alt={product.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = '/placeholder.svg';
-                      }}
+                      onError={handleProductImageError}
                     />
 
                     {/* Deal Badge */}

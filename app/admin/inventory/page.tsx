@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import AdminLayout from '@/components/AdminLayout';
 import { Layers, AlertTriangle, Search, Plus, Minus, Check, RefreshCw } from 'lucide-react';
 import { Product } from '@/lib/types';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 export default function AdminInventoryPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -129,8 +129,11 @@ export default function AdminInventoryPage() {
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
                         <img
-                          src={prod.image_url || 'https://images.unsplash.com/photo-1550009158-9ebf69173e03?w=80'}
+                          src={getProductPrimaryImage(prod)}
                           alt={prod.name}
+                          loading="lazy"
+                          decoding="async"
+                          onError={handleProductImageError}
                           className="w-8 h-8 rounded object-cover border border-neutral-800"
                         />
                         <span className="font-bold text-white truncate max-w-xs">{prod.name}</span>

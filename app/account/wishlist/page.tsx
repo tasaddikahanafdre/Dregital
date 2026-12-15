@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Heart, Trash2, ShoppingBag, ArrowRight } from 'lucide-react';
 import { useWishlist } from '@/lib/WishlistContext';
 import { useCart } from '@/lib/CartContext';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 export default function WishlistPage() {
   const { wishlist, toggleWishlist } = useWishlist();
@@ -48,8 +48,11 @@ export default function WishlistPage() {
             <div className="relative aspect-square bg-neutral-100">
               <Link href={`/product/${product.slug}`}>
                 <img
-                  src={product.image_url || 'https://images.unsplash.com/photo-1550009158-9ebf69173e03?w=400'}
+                  src={getProductPrimaryImage(product)}
                   alt={product.name}
+                  loading="lazy"
+                  decoding="async"
+                  onError={handleProductImageError}
                   className="w-full h-full object-cover"
                 />
               </Link>

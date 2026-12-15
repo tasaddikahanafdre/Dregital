@@ -4,7 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, CheckCircle2, Truck } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 export default function CartDrawer() {
   const {
@@ -101,16 +101,12 @@ export default function CartDrawer() {
                 <div className="w-16 h-16 sm:w-20 sm:h-20 bg-neutral-100 rounded-lg border border-neutral-200 overflow-hidden shrink-0 relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={item.product.image_url || 'https://images.unsplash.com/photo-1550009158-9ebf69173e03?w=120'}
+                    src={getProductPrimaryImage(item.product)}
                     alt={item.product.name}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
-                    onError={(e) => {
-                      const target = e.currentTarget;
-                      if (!target.dataset.fallback) {
-                        target.dataset.fallback = 'true';
-                        target.src = 'https://images.unsplash.com/photo-1550009158-9ebf69173e03?w=120';
-                      }
-                    }}
+                    onError={handleProductImageError}
                   />
                 </div>
 

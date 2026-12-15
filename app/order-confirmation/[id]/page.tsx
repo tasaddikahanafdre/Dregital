@@ -2,7 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { CheckCircle2, ArrowRight, Truck, Phone, PackageCheck, AlertCircle } from 'lucide-react';
 import { db } from '@/lib/db';
-import { formatPrice, formatDate } from '@/lib/utils';
+import { formatPrice, formatDate, optimizeProductImageUrl } from '@/lib/utils';
 import PrintButton from './PrintButton';
 
 export const dynamic = 'force-dynamic';
@@ -118,7 +118,7 @@ export default async function OrderConfirmationPage({ params }: Props) {
               <div key={idx} className="py-3 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   {item.image_url && (
-                    <img src={item.image_url} alt={item.product_name} className="w-10 h-10 object-cover rounded border border-neutral-200" />
+                    <img src={optimizeProductImageUrl(item.image_url)} alt={item.product_name} loading="lazy" decoding="async" className="w-10 h-10 object-cover rounded border border-neutral-200" />
                   )}
                   <div>
                     <p className="font-semibold text-neutral-900">{item.product_name}</p>

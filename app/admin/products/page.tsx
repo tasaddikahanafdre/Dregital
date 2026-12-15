@@ -22,7 +22,7 @@ import {
   Star
 } from 'lucide-react';
 import { Product, Category, ProductVariant, ProductOption } from '@/lib/types';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, getProductPrimaryImage, optimizeProductImageUrl, handleProductImageError } from '@/lib/utils';
 
 export default function AdminProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -563,8 +563,11 @@ export default function AdminProductsPage() {
                             <div className="w-12 h-12 rounded bg-neutral-950 border border-neutral-800 overflow-hidden shrink-0 flex items-center justify-center">
                               {p.image_url ? (
                                 <img
-                                  src={p.image_url}
+                                  src={getProductPrimaryImage(p)}
                                   alt={p.name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  onError={handleProductImageError}
                                   className="w-full h-full object-cover"
                                 />
                               ) : (
@@ -786,8 +789,11 @@ export default function AdminProductsPage() {
                             >
                               <div className="aspect-square bg-neutral-900">
                                 <img
-                                  src={imgUrl}
+                                  src={optimizeProductImageUrl(imgUrl)}
                                   alt={`Product photo ${idx + 1}`}
+                                  loading="lazy"
+                                  decoding="async"
+                                  onError={handleProductImageError}
                                   className="w-full h-full object-cover"
                                 />
                               </div>

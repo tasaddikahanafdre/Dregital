@@ -27,7 +27,7 @@ import {
   Palette
 } from 'lucide-react';
 import { DealPage, DealProduct, Product } from '@/lib/types';
-import { getProductPrimaryImage } from '@/lib/utils';
+import { getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
 export default function AdminDealsPage() {
   const [deals, setDeals] = useState<DealPage[]>([]);
@@ -679,10 +679,10 @@ export default function AdminDealsPage() {
                                     <img 
                                       src={getProductPrimaryImage(p)} 
                                       alt={p.name} 
+                                      loading="lazy"
+                                      decoding="async"
                                       className="w-full h-full object-cover" 
-                                      onError={(e) => {
-                                        (e.currentTarget as HTMLImageElement).src = '/placeholder.svg';
-                                      }}
+                                      onError={handleProductImageError}
                                     />
                                   </div>
                                   <div className="min-w-0">
@@ -738,10 +738,10 @@ export default function AdminDealsPage() {
                                 <img 
                                   src={getProductPrimaryImage(product)} 
                                   alt={product?.name || 'Product'} 
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-full h-full object-cover" 
-                                  onError={(e) => {
-                                    (e.currentTarget as HTMLImageElement).src = '/placeholder.svg';
-                                  }}
+                                  onError={handleProductImageError}
                                 />
                               </div>
                               <div className="min-w-0">
