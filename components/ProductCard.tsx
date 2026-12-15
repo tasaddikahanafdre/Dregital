@@ -2,6 +2,7 @@
 
 import React, { useRef, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ShoppingBag, Heart } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { useCart } from '@/lib/CartContext';
@@ -13,9 +14,18 @@ interface ProductCardProps {
 }
 
 export default function ProductCard({ product }: ProductCardProps) {
+  const router = useRouter();
   const { addToCart } = useCart();
   const { toggleWishlist, isInWishlist } = useWishlist();
   const imgRef = useRef<HTMLImageElement>(null);
+  const prefetchedSlugRef = useRef<string | null>(null);
+
+  const handlePrefetch = () => {
+    if (product.slug && prefetchedSlugRef.current !== product.slug) {
+      prefetchedSlugRef.current = product.slug;
+      router.prefetch(`/product/${product.slug}`);
+    }
+  };
 
   const discount = calculateDiscount(product.price, product.original_price);
   const inWishlist = isInWishlist(product.id);
@@ -32,7 +42,12 @@ export default function ProductCard({ product }: ProductCardProps) {
   }, [imageUrl]);
 
   return (
-    <div className="group relative bg-white border border-neutral-200 rounded-lg overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-neutral-400 hover:shadow-md">
+    <div
+      onMouseEnter={handlePrefetch}
+      onTouchStart={handlePrefetch}
+      onFocus={handlePrefetch}
+      className="group relative bg-white border border-neutral-200 rounded-lg overflow-hidden flex flex-col justify-between transition-all duration-200 hover:border-neutral-400 hover:shadow-md"
+    >
       
       {/* Product Image & Badges */}
       <div className="relative aspect-square w-full bg-neutral-100 overflow-hidden">

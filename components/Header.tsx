@@ -130,6 +130,13 @@ export default function Header() {
   const [hasCustomLogo, setHasCustomLogo] = useState<boolean>(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const prefetchedProductSlugsRef = useRef<Set<string>>(new Set());
+
+  const prefetchProduct = (slug: string) => {
+    if (!slug || prefetchedProductSlugsRef.current.has(slug)) return;
+    prefetchedProductSlugsRef.current.add(slug);
+    router.prefetch(`/product/${slug}`);
+  };
 
   const [navCategories, setNavCategories] = useState<Array<{ name: string; href: string }>>([
     { name: 'Tech', href: '/category/tech' },
@@ -352,6 +359,9 @@ export default function Header() {
                         <Link
                           key={p.id}
                           href={`/product/${p.slug}`}
+                          onMouseEnter={() => prefetchProduct(p.slug)}
+                          onTouchStart={() => prefetchProduct(p.slug)}
+                          onFocus={() => prefetchProduct(p.slug)}
                           onClick={() => setIsSearchOpen(false)}
                           className="flex items-center gap-3 p-2.5 sm:p-3 hover:bg-neutral-50 transition-colors"
                         >

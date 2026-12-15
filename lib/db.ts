@@ -315,6 +315,35 @@ interface SearchIndexEntry {
 }
 let cachedSearchIndexStoreRef: InitialData | null = null;
 let cachedSearchIndexMap: Map<string, SearchIndexEntry> = new Map();
+let cachedProductLookupStoreRef: InitialData | null = null;
+let cachedProductBySlugMap: Map<string, Product> = new Map();
+let cachedProductByIdMap: Map<string, Product> = new Map();
+let cachedCategoryByIdMap: Map<string, Category> = new Map();
+
+function getProductLookupMaps(store: InitialData) {
+  if (cachedProductLookupStoreRef === store && cachedProductByIdMap.size === store.products.length) {
+    return {
+      bySlug: cachedProductBySlugMap,
+      byId: cachedProductByIdMap,
+      catById: cachedCategoryByIdMap,
+    };
+  }
+  const bySlug = new Map<string, Product>();
+  const byId = new Map<string, Product>();
+  const catById = new Map<string, Category>();
+  for (const c of store.categories) {
+    catById.set(c.id, c);
+  }
+  for (const p of store.products) {
+    byId.set(p.id, p);
+    if (p.slug) bySlug.set(p.slug, p);
+  }
+  cachedProductLookupStoreRef = store;
+  cachedProductBySlugMap = bySlug;
+  cachedProductByIdMap = byId;
+  cachedCategoryByIdMap = catById;
+  return { bySlug, byId, catById };
+}
 
 function normalizeSearchStr(s: string): string {
   return s.toLowerCase().replace(/[-_.,/()&+:;'"!?]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -474,6 +503,7 @@ async function loadDataAsync(): Promise<InitialData> {
         lastSyncedProductsRef = cloud.dataset.products;
         lastSyncedChunkCount = Math.ceil(cloud.dataset.products.length / PRODUCT_CHUNK_SIZE);
         cachedSearchIndexStoreRef = null;
+        cachedProductLookupStoreRef = null;
         return cloud.dataset;
       }
 
@@ -481,6 +511,7 @@ async function loadDataAsync(): Promise<InitialData> {
       cachedStoreData = local;
       lastCloudFetchTime = Date.now();
       cachedSearchIndexStoreRef = null;
+      cachedProductLookupStoreRef = null;
       return local;
     } finally {
       inFlightLoadPromise = null;
@@ -499,6 +530,7 @@ async function saveDataAsync(
   lastCloudFetchTime = Date.now();
   lastCloudUpdatedAt = timestamp;
   cachedSearchIndexStoreRef = null;
+  cachedProductLookupStoreRef = null;
   saveData(data);
 
   const supabase = getSupabaseAdminClient();
@@ -707,10 +739,66 @@ export const db = {
 
   async getProductBySlug(slugOrId: string): Promise<Product | null> {
     const store = await loadDataAsync();
-    const found = store.products.find(p => p.slug === slugOrId || p.id === slugOrId);
+    const { bySlug, byId, catById } = getProductLookupMaps(store);
+    const found = bySlug.get(slugOrId) || byId.get(slugOrId);
     if (!found) return null;
-    const category = store.categories.find(c => c.id === found.category_id) || null;
+    const category = (found.category_id ? catById.get(found.category_id) : undefined) || null;
     return { ...found, category };
+  },
+
+  async getProductDetailWithRelated(
+    slugOrId: string,
+    relatedLimit = 4
+  ): Promise<{ product: Product | null; relatedProducts: Product[] }> {
+    const store = await loadDataAsync();
+    const { bySlug, byId, catById } = getProductLookupMaps(store);
+    const found = bySlug.get(slugOrId) || byId.get(slugOrId);
+    if (!found) {
+      return { product: null, relatedProducts: [] };
+    }
+
+    const category = (found.category_id ? catById.get(found.category_id) : undefined) || null;
+    const product: Product = { ...found, category };
+
+    if (relatedLimit <= 0) {
+      return { product, relatedProducts: [] };
+    }
+
+    const matchIds = new Set<string>();
+    if (category) {
+      matchIds.add(category.id);
+      for (const c of store.categories) {
+        if (c.parent_id === category.id) matchIds.add(c.id);
+      }
+    }
+
+    // Track top N active related products by created_at without sorting the entire category
+    const top: { prod: Product; ts: number }[] = [];
+    for (const p of store.products) {
+      if (p.id === found.id || p.is_active === false) continue;
+      if (matchIds.size > 0 && !matchIds.has(p.category_id || '')) continue;
+
+      const ts = p.created_at ? new Date(p.created_at).getTime() : 0;
+      if (top.length < relatedLimit) {
+        top.push({ prod: p, ts });
+        if (top.length === relatedLimit) {
+          top.sort((a, b) => b.ts - a.ts);
+        }
+      } else if (ts > top[top.length - 1].ts) {
+        top[top.length - 1] = { prod: p, ts };
+        top.sort((a, b) => b.ts - a.ts);
+      }
+    }
+    if (top.length > 1 && top.length < relatedLimit) {
+      top.sort((a, b) => b.ts - a.ts);
+    }
+
+    const relatedProducts = top.map(({ prod }) => ({
+      ...prod,
+      category: (prod.category_id ? catById.get(prod.category_id) : undefined) || null
+    }));
+
+    return { product, relatedProducts };
   },
 
   async createProduct(productData: Partial<Product>): Promise<Product> {

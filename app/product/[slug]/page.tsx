@@ -12,21 +12,40 @@ interface Props {
 }
 
 export const revalidate = 60;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 export default async function ProductDetailPage({ params }: Props) {
   const { slug } = await params;
-  const product = await db.getProductBySlug(slug);
+  const { product, relatedProducts: rawRelated } = await db.getProductDetailWithRelated(slug, 4);
 
   if (!product) {
     notFound();
   }
 
-  // Get related products from the same category
-  const relatedResult = await db.getProducts({
-    categorySlug: product.category?.slug,
-    limit: 5
-  });
-  const relatedProducts = relatedResult.products.filter(p => p.id !== product.id).slice(0, 4);
+  // Strip heavy unused fields from client-component props to keep the RSC payload fast
+  const purchaseProduct = {
+    ...product,
+    description: undefined,
+    short_description: undefined,
+    specifications: undefined,
+    cost_price: undefined,
+  };
+
+  const relatedProducts = rawRelated.map(p => ({
+    ...p,
+    description: undefined,
+    short_description: undefined,
+    specifications: undefined,
+    variants: undefined,
+    cost_price: undefined,
+    images: p.images && p.images.length > 0
+      ? [p.images.find(img => img.is_primary) || p.images[0]]
+      : undefined,
+  }));
 
   const images = (product.images && product.images.length > 0)
     ? product.images
@@ -91,7 +110,7 @@ export default async function ProductDetailPage({ params }: Props) {
           )}
 
           {/* Purchase Actions */}
-          <ProductPurchaseSection product={product} />
+          <ProductPurchaseSection product={purchaseProduct} />
         </div>
       </div>
 
