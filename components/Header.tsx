@@ -8,6 +8,117 @@ import { useCart } from '@/lib/CartContext';
 import { Product } from '@/lib/types';
 import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 
+interface SearchIndexItem {
+  id: string;
+  name: string;
+  slug: string;
+  sku: string;
+  price: number;
+  stock_quantity: number;
+  image_url: string;
+  categoryName: string;
+  parentCategoryName: string;
+  _normName?: string;
+  _compactName?: string;
+  _normCore?: string;
+  _compactCore?: string;
+}
+
+let cachedClientSearchIndex: SearchIndexItem[] | null = null;
+let searchIndexInFlight: Promise<SearchIndexItem[]> | null = null;
+
+function normStr(s: string): string {
+  return s.toLowerCase().replace(/[-_.,/()&+:;'"!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+async function ensureClientSearchIndex(): Promise<SearchIndexItem[]> {
+  if (cachedClientSearchIndex) return cachedClientSearchIndex;
+  if (searchIndexInFlight) return searchIndexInFlight;
+
+  searchIndexInFlight = fetch('/api/products/search-index')
+    .then(r => r.json())
+    .then(data => {
+      const items: SearchIndexItem[] = Array.isArray(data?.items) ? data.items : [];
+      for (const it of items) {
+        it._normName = normStr(it.name);
+        it._compactName = it._normName.replace(/\s+/g, '');
+        it._normCore = normStr(`${it.name} ${it.categoryName} ${it.parentCategoryName} ${it.sku}`);
+        it._compactCore = it._normCore.replace(/\s+/g, '');
+      }
+      cachedClientSearchIndex = items;
+      return items;
+    })
+    .catch(() => [])
+    .finally(() => {
+      searchIndexInFlight = null;
+    });
+
+  return searchIndexInFlight;
+}
+
+function searchLocalIndex(items: SearchIndexItem[], query: string): { results: Product[]; total: number } {
+  const rawQ = query.trim().toLowerCase();
+  const normQ = normStr(query);
+  const compactQ = normQ.replace(/\s+/g, '');
+  const tokens = normQ.split(' ').filter(Boolean);
+
+  const scored: { item: SearchIndexItem; score: number }[] = [];
+  for (const it of items) {
+    let score = 0;
+    const skuLower = it.sku.toLowerCase();
+    if (skuLower === rawQ) score += 1000;
+    else if (skuLower.includes(rawQ)) score += 500;
+
+    if (it._normName!.includes(normQ)) {
+      score += 400;
+      if (it._normName!.startsWith(normQ)) score += 220;
+    } else if (compactQ.length >= 3 && it._compactName!.includes(compactQ)) {
+      score += 260;
+    }
+
+    if (tokens.length > 0) {
+      if (tokens.every(t => it._normName!.includes(t))) {
+        score += 180;
+      } else if (tokens.every(t => it._normCore!.includes(t)) || (compactQ.length >= 3 && it._compactCore!.includes(compactQ))) {
+        score += 100;
+      }
+    }
+
+    if (score > 0) {
+      if (it.stock_quantity > 0) score += 15;
+      scored.push({ item: it, score });
+    }
+  }
+
+  if (scored.length === 0 && tokens.length > 1) {
+    const minHits = Math.max(1, Math.ceil(tokens.length / 2));
+    for (const it of items) {
+      const hits = tokens.filter(t => it._normCore!.includes(t)).length;
+      if (hits >= minHits) {
+        scored.push({ item: it, score: hits * 30 + (it.stock_quantity > 0 ? 5 : 0) });
+      }
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored.slice(0, 6).map(({ item }) => ({
+    id: item.id,
+    name: item.name,
+    slug: item.slug,
+    sku: item.sku,
+    price: item.price,
+    stock_quantity: item.stock_quantity,
+    low_stock_threshold: 5,
+    is_active: true,
+    is_featured: false,
+    is_bestseller: false,
+    image_url: item.image_url,
+    category: item.categoryName ? { id: '', name: item.categoryName, slug: '', display_order: 0, is_active: true, is_featured: false } : null,
+  })) as Product[];
+
+  return { results: top, total: scored.length };
+}
+
 export default function Header() {
   const router = useRouter();
   const { cartCount, setIsCartOpen } = useCart();
@@ -53,8 +164,11 @@ export default function Header() {
   }, []);
 
   useEffect(() => {
-    if (isSearchOpen && searchInputRef.current) {
-      searchInputRef.current.focus();
+    if (isSearchOpen) {
+      ensureClientSearchIndex();
+      if (searchInputRef.current) {
+        searchInputRef.current.focus();
+      }
     }
   }, [isSearchOpen]);
 
@@ -77,7 +191,7 @@ export default function Header() {
     };
   }, [isSearchOpen]);
 
-  // Debounced live product search suggestions
+  // Instant client-side search when index is cached; fast API fallback while warming
   useEffect(() => {
     const q = searchQuery.trim();
     if (!isSearchOpen || q.length < 2) {
@@ -87,36 +201,28 @@ export default function Header() {
       return;
     }
 
-    const controller = new AbortController();
-    setSearching(true);
+    if (cachedClientSearchIndex) {
+      const { results, total } = searchLocalIndex(cachedClientSearchIndex, q);
+      setLiveResults(results);
+      setLiveTotal(total);
+      setSearching(false);
+      return;
+    }
 
-    const timer = setTimeout(() => {
-      fetch(`/api/products?search=${encodeURIComponent(q)}&limit=6&summary=true&sortBy=relevance`, {
-        signal: controller.signal,
-      })
-        .then(res => res.json())
-        .then(data => {
-          if (data && Array.isArray(data.products)) {
-            setLiveResults(data.products);
-            setLiveTotal(typeof data.total === 'number' ? data.total : data.products.length);
-          }
-        })
-        .catch((err) => {
-          if (err?.name !== 'AbortError') {
-            setLiveResults([]);
-            setLiveTotal(0);
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setSearching(false);
-          }
-        });
-    }, 200);
+    let cancelled = false;
+    setSearching(true);
+    ensureClientSearchIndex().then((items) => {
+      if (cancelled) return;
+      if (items.length > 0) {
+        const { results, total } = searchLocalIndex(items, q);
+        setLiveResults(results);
+        setLiveTotal(total);
+      }
+      setSearching(false);
+    });
 
     return () => {
-      clearTimeout(timer);
-      controller.abort();
+      cancelled = true;
     };
   }, [searchQuery, isSearchOpen]);
 
@@ -172,6 +278,7 @@ export default function Header() {
 
           <button
             onClick={() => setIsSearchOpen(!isSearchOpen)}
+            onMouseEnter={() => ensureClientSearchIndex()}
             className="p-1.5 text-black hover:opacity-70 transition-opacity focus:outline-hidden"
             aria-label="Search"
           >

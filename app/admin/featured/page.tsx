@@ -38,6 +38,7 @@ export default function FeaturedManagementPage() {
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(null);
   const [productSearch, setProductSearch] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all');
+  const [pickerLimit, setPickerLimit] = useState(60);
 
   // Categories state
   const [allCategories, setAllCategories] = useState<Category[]>([]);
@@ -795,7 +796,10 @@ export default function FeaturedManagementPage() {
                     <input
                       type="text"
                       value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
+                      onChange={(e) => {
+                        setProductSearch(e.target.value);
+                        setPickerLimit(60);
+                      }}
                       placeholder="Search by product name or SKU..."
                       className="w-full bg-neutral-900 border border-neutral-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-hidden focus:border-white"
                       autoFocus
@@ -804,7 +808,10 @@ export default function FeaturedManagementPage() {
 
                   <select
                     value={selectedCategoryFilter}
-                    onChange={(e) => setSelectedCategoryFilter(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedCategoryFilter(e.target.value);
+                      setPickerLimit(60);
+                    }}
                     className="bg-neutral-900 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-neutral-200 focus:outline-hidden focus:border-white"
                   >
                     <option value="all">All Categories ({allProducts.length} items)</option>
@@ -834,76 +841,89 @@ export default function FeaturedManagementPage() {
                     No products matched your search.
                   </div>
                 ) : (
-                  filteredProductsForPicker.map((product) => {
-                    const alreadySlot = featuredProductSlots.findIndex(p => p?.id === product.id);
-                    const isAlreadyAssigned = alreadySlot !== -1;
-                    const isCurrentSlot = alreadySlot === selectedSlotIndex;
+                  <>
+                    {filteredProductsForPicker.slice(0, pickerLimit).map((product) => {
+                      const alreadySlot = featuredProductSlots.findIndex(p => p?.id === product.id);
+                      const isAlreadyAssigned = alreadySlot !== -1;
+                      const isCurrentSlot = alreadySlot === selectedSlotIndex;
 
-                    const imageUrl = getProductPrimaryImage(product);
+                      const imageUrl = getProductPrimaryImage(product);
 
-                    return (
-                      <div
-                        key={product.id}
-                        onClick={() => handleAssignProduct(product)}
-                        className={`pt-2 first:pt-0 p-3 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                          isCurrentSlot
-                            ? 'bg-neutral-800 border border-white/20'
-                            : 'hover:bg-neutral-800/60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 rounded-lg bg-neutral-950 overflow-hidden shrink-0 border border-neutral-800">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={imageUrl}
-                              alt={product.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover"
-                              onError={handleProductImageError}
-                            />
-                          </div>
+                      return (
+                        <div
+                          key={product.id}
+                          onClick={() => handleAssignProduct(product)}
+                          className={`pt-2 first:pt-0 p-3 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                            isCurrentSlot
+                              ? 'bg-neutral-800 border border-white/20'
+                              : 'hover:bg-neutral-800/60'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-12 h-12 rounded-lg bg-neutral-950 overflow-hidden shrink-0 border border-neutral-800">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={imageUrl}
+                                alt={product.name}
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-full object-cover"
+                                onError={handleProductImageError}
+                              />
+                            </div>
 
-                          <div className="min-w-0">
-                            <span className="text-[10px] uppercase font-bold text-neutral-400 block truncate">
-                              {product.category?.name || 'Category'}
-                            </span>
-                            <h4 className="text-xs font-bold text-white truncate" title={product.name}>
-                              {product.name}
-                            </h4>
-                            <div className="flex items-center gap-2 mt-0.5">
-                              <span className="text-xs font-black text-white">
-                                ৳{product.price?.toLocaleString()}
+                            <div className="min-w-0">
+                              <span className="text-[10px] uppercase font-bold text-neutral-400 block truncate">
+                                {product.category?.name || 'Category'}
                               </span>
-                              <span className="text-[10px] text-neutral-500">
-                                Stock: {product.stock_quantity}
-                              </span>
-                              {product.is_active === false && (
-                                <span className="text-[9px] px-1.5 py-0.2 bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded font-medium">
-                                  Inactive
+                              <h4 className="text-xs font-bold text-white truncate" title={product.name}>
+                                {product.name}
+                              </h4>
+                              <div className="flex items-center gap-2 mt-0.5">
+                                <span className="text-xs font-black text-white">
+                                  ৳{product.price?.toLocaleString()}
                                 </span>
-                              )}
+                                <span className="text-[10px] text-neutral-500">
+                                  Stock: {product.stock_quantity}
+                                </span>
+                                {product.is_active === false && (
+                                  <span className="text-[9px] px-1.5 py-0.2 bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded font-medium">
+                                    Inactive
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="shrink-0 flex items-center gap-2">
-                          {isAlreadyAssigned && (
-                            <span className="text-[10px] px-2 py-0.5 bg-neutral-800 text-amber-300 border border-amber-500/30 rounded font-medium">
-                              {isCurrentSlot ? 'Current Slot' : `In Slot #${alreadySlot + 1}`}
-                            </span>
-                          )}
+                          <div className="shrink-0 flex items-center gap-2">
+                            {isAlreadyAssigned && (
+                              <span className="text-[10px] px-2 py-0.5 bg-neutral-800 text-amber-300 border border-amber-500/30 rounded font-medium">
+                                {isCurrentSlot ? 'Current Slot' : `In Slot #${alreadySlot + 1}`}
+                              </span>
+                            )}
 
-                          <button
-                            type="button"
-                            className="px-3 py-1.5 bg-white text-black hover:bg-neutral-200 text-xs font-bold rounded-lg transition-colors"
-                          >
-                            {isCurrentSlot ? 'Keep' : 'Select'}
-                          </button>
+                            <button
+                              type="button"
+                              className="px-3 py-1.5 bg-white text-black hover:bg-neutral-200 text-xs font-bold rounded-lg transition-colors"
+                            >
+                              {isCurrentSlot ? 'Keep' : 'Select'}
+                            </button>
+                          </div>
                         </div>
+                      );
+                    })}
+                    {filteredProductsForPicker.length > pickerLimit && (
+                      <div className="pt-3 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setPickerLimit(prev => prev + 60)}
+                          className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-semibold rounded-lg transition-colors"
+                        >
+                          Show 60 More ({filteredProductsForPicker.length - pickerLimit} remaining)
+                        </button>
                       </div>
-                    );
-                  })
+                    )}
+                  </>
                 )}
               </div>
 

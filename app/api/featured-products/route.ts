@@ -11,10 +11,26 @@ export async function GET() {
       db.getProducts({ includeInactive: true })
     ]);
 
+    const summarize = (p: any) => ({
+      id: p.id,
+      category_id: p.category_id,
+      name: p.name,
+      slug: p.slug,
+      sku: p.sku,
+      price: p.price,
+      stock_quantity: p.stock_quantity,
+      is_active: p.is_active,
+      is_featured: p.is_featured,
+      image_url: p.image_url || (p.images && p.images[0]?.image_url) || '',
+      category: p.category
+        ? { id: p.category.id, name: p.category.name, slug: p.category.slug }
+        : null,
+    });
+
     return NextResponse.json({
-      featured_products: featuredProducts,
+      featured_products: featuredProducts.map(summarize),
       featured_ids: featuredIds,
-      all_products: allProductsResult.products
+      all_products: allProductsResult.products.map(summarize)
     });
   } catch (error) {
     console.error('Error fetching featured products:', error);

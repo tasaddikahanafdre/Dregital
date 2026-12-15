@@ -58,7 +58,14 @@ export async function GET(request: NextRequest) {
           ? { id: p.category.id, name: p.category.name, slug: p.category.slug }
           : null,
       }));
-      return NextResponse.json({ products: summaryProducts, total: result.total });
+      return NextResponse.json(
+        { products: summaryProducts, total: result.total },
+        {
+          headers: includeInactive
+            ? { 'Cache-Control': 'no-store' }
+            : { 'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=120' },
+        }
+      );
     }
 
     return NextResponse.json(result);

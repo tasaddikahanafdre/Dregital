@@ -279,12 +279,13 @@ function loadData(): InitialData {
 }
 
 function saveData(data: InitialData) {
+  if (process.env.VERCEL) return;
   try {
     const dir = path.dirname(DATA_FILE);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf-8');
+    fs.writeFileSync(DATA_FILE, JSON.stringify(data), 'utf-8');
   } catch (e) {
     console.error('Failed to save local store data:', e);
   }
@@ -297,7 +298,65 @@ const PRODUCT_CHUNK_PREFIX = 'dregital_products_chunk_';
 let cachedStoreData: InitialData | null = null;
 let lastCloudFetchTime = 0;
 let lastCloudUpdatedAt: string | null = null;
+let lastSyncedProductsRef: Product[] | null = null;
+let lastSyncedChunkCount = 0;
 let inFlightLoadPromise: Promise<InitialData> | null = null;
+
+interface SearchIndexEntry {
+  skuLower: string;
+  modelLower: string;
+  nameLower: string;
+  nameNorm: string;
+  nameCompact: string;
+  nameWords: Set<string>;
+  coreNorm: string;
+  coreCompact: string;
+  fullNorm: string;
+}
+let cachedSearchIndexStoreRef: InitialData | null = null;
+let cachedSearchIndexMap: Map<string, SearchIndexEntry> = new Map();
+
+function normalizeSearchStr(s: string): string {
+  return s.toLowerCase().replace(/[-_.,/()&+:;'"!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function getSearchIndex(store: InitialData): Map<string, SearchIndexEntry> {
+  if (cachedSearchIndexStoreRef === store && cachedSearchIndexMap.size > 0) {
+    return cachedSearchIndexMap;
+  }
+  const catMap = new Map(store.categories.map(c => [c.id, c]));
+  const map = new Map<string, SearchIndexEntry>();
+  for (const p of store.products) {
+    const cat = p.category_id ? catMap.get(p.category_id) : undefined;
+    const parentCat = cat?.parent_id ? catMap.get(cat.parent_id) : undefined;
+    const variantStr = Array.isArray(p.variants)
+      ? p.variants.map(v => `${v.variant_name || ''} ${v.variant_value || ''}`).join(' ')
+      : '';
+    const optionStr = Array.isArray(p.options)
+      ? p.options.map(o => `${o.name || ''} ${(o.values || []).join(' ')}`).join(' ')
+      : '';
+
+    const nameNorm = normalizeSearchStr(p.name);
+    const coreNorm = normalizeSearchStr(
+      `${p.name} ${cat?.name || ''} ${parentCat?.name || ''} ${variantStr} ${optionStr} ${p.sku || ''} ${p.model_number || ''}`
+    );
+    const fullNorm = normalizeSearchStr(`${coreNorm} ${p.short_description || ''} ${p.description || ''}`);
+    map.set(p.id, {
+      skuLower: (p.sku || '').toLowerCase(),
+      modelLower: (p.model_number || '').toLowerCase(),
+      nameLower: p.name.toLowerCase(),
+      nameNorm,
+      nameCompact: nameNorm.replace(/\s+/g, ''),
+      nameWords: new Set(nameNorm.split(' ').filter(Boolean)),
+      coreNorm,
+      coreCompact: coreNorm.replace(/\s+/g, ''),
+      fullNorm,
+    });
+  }
+  cachedSearchIndexStoreRef = store;
+  cachedSearchIndexMap = map;
+  return map;
+}
 
 async function fetchStoreDatasetFromCloud(): Promise<{ dataset: InitialData; updatedAt: string | null } | null> {
   const supabase = getSupabaseAdminClient();
@@ -412,12 +471,16 @@ async function loadDataAsync(): Promise<InitialData> {
         cachedStoreData = cloud.dataset;
         lastCloudUpdatedAt = cloud.updatedAt;
         lastCloudFetchTime = Date.now();
+        lastSyncedProductsRef = cloud.dataset.products;
+        lastSyncedChunkCount = Math.ceil(cloud.dataset.products.length / PRODUCT_CHUNK_SIZE);
+        cachedSearchIndexStoreRef = null;
         return cloud.dataset;
       }
 
       const local = loadData();
       cachedStoreData = local;
       lastCloudFetchTime = Date.now();
+      cachedSearchIndexStoreRef = null;
       return local;
     } finally {
       inFlightLoadPromise = null;
@@ -427,11 +490,15 @@ async function loadDataAsync(): Promise<InitialData> {
   return inFlightLoadPromise;
 }
 
-async function saveDataAsync(data: InitialData): Promise<void> {
+async function saveDataAsync(
+  data: InitialData,
+  options?: { chunkIndices?: number[]; productsUnchanged?: boolean }
+): Promise<void> {
   const timestamp = new Date().toISOString();
   cachedStoreData = data;
   lastCloudFetchTime = Date.now();
   lastCloudUpdatedAt = timestamp;
+  cachedSearchIndexStoreRef = null;
   saveData(data);
 
   const supabase = getSupabaseAdminClient();
@@ -440,38 +507,54 @@ async function saveDataAsync(data: InitialData): Promise<void> {
       const products = Array.isArray(data.products) ? data.products : [];
 
       if (products.length > PRODUCT_CHUNK_SIZE) {
-        const chunks: Product[][] = [];
-        for (let i = 0; i < products.length; i += PRODUCT_CHUNK_SIZE) {
-          chunks.push(products.slice(i, i + PRODUCT_CHUNK_SIZE));
+        const totalChunks = Math.ceil(products.length / PRODUCT_CHUNK_SIZE);
+        const skipChunks =
+          options?.productsUnchanged ||
+          (lastSyncedProductsRef === products && lastSyncedChunkCount === totalChunks && !options?.chunkIndices);
+
+        if (!skipChunks) {
+          const targetIndices = options?.chunkIndices
+            ? Array.from(new Set(options.chunkIndices.filter(idx => idx >= 0 && idx < totalChunks)))
+            : Array.from({ length: totalChunks }, (_, idx) => idx);
+
+          for (let i = 0; i < targetIndices.length; i += 4) {
+            const batchIndices = targetIndices.slice(i, i + 4);
+            await Promise.all(
+              batchIndices.map((chunkIdx) => {
+                const start = chunkIdx * PRODUCT_CHUNK_SIZE;
+                const chunk = products.slice(start, start + PRODUCT_CHUNK_SIZE);
+                return supabase.from('store_settings').upsert({
+                  setting_key: `${PRODUCT_CHUNK_PREFIX}${chunkIdx}`,
+                  setting_value: chunk,
+                  updated_at: timestamp
+                }, { onConflict: 'setting_key' });
+              })
+            );
+          }
         }
 
-        for (let i = 0; i < chunks.length; i += 4) {
-          const batch = chunks.slice(i, i + 4);
-          await Promise.all(
-            batch.map((chunk, offset) =>
-              supabase.from('store_settings').upsert({
-                setting_key: `${PRODUCT_CHUNK_PREFIX}${i + offset}`,
-                setting_value: chunk,
-                updated_at: timestamp
-              }, { onConflict: 'setting_key' })
-            )
-          );
-        }
+        lastSyncedProductsRef = products;
+        lastSyncedChunkCount = totalChunks;
 
-        await supabase.from('store_settings').upsert({
+        const { error: metaErr } = await supabase.from('store_settings').upsert({
           setting_key: 'dregital_store_dataset',
-          setting_value: { ...data, products: [], products_chunk_count: chunks.length },
+          setting_value: { ...data, products: [], products_chunk_count: totalChunks },
           updated_at: timestamp
         }, { onConflict: 'setting_key' });
+        if (metaErr) throw metaErr;
       } else {
-        await supabase.from('store_settings').upsert({
+        lastSyncedProductsRef = products;
+        lastSyncedChunkCount = 0;
+        const { error: metaErr } = await supabase.from('store_settings').upsert({
           setting_key: 'dregital_store_dataset',
           setting_value: { ...data, products_chunk_count: 0 },
           updated_at: timestamp
         }, { onConflict: 'setting_key' });
+        if (metaErr) throw metaErr;
       }
     } catch (e) {
       console.error('Failed to sync store dataset to Supabase:', e);
+      throw e;
     }
   }
 }
@@ -524,65 +607,44 @@ export const db = {
     const searchScores = new Map<string, number>();
 
     if (options.search && options.search.trim()) {
-      const normalize = (s: string) =>
-        s.toLowerCase().replace(/[-_.,/()&+:;'"!?]+/g, ' ').replace(/\s+/g, ' ').trim();
-      const compact = (s: string) => s.replace(/\s+/g, '');
-
+      const searchIdx = getSearchIndex(store);
       const rawQ = options.search.trim().toLowerCase();
-      const normQ = normalize(options.search);
-      const compactQ = compact(normQ);
+      const normQ = normalizeSearchStr(options.search);
+      const compactQ = normQ.replace(/\s+/g, '');
       const tokens = normQ.split(' ').filter(Boolean);
 
       const scored: { prod: Product; score: number }[] = [];
 
       for (const p of list) {
-        const cat = p.category_id ? catMap.get(p.category_id) : undefined;
-        const parentCat = cat?.parent_id ? catMap.get(cat.parent_id) : undefined;
-        const variantStr = Array.isArray(p.variants)
-          ? p.variants.map(v => `${v.variant_name || ''} ${v.variant_value || ''}`).join(' ')
-          : '';
-        const optionStr = Array.isArray(p.options)
-          ? p.options.map(o => `${o.name || ''} ${(o.values || []).join(' ')}`).join(' ')
-          : '';
-
-        const skuLower = (p.sku || '').toLowerCase();
-        const modelLower = (p.model_number || '').toLowerCase();
-        const nameLower = p.name.toLowerCase();
-        const nameNorm = normalize(p.name);
-        const nameCompact = compact(nameNorm);
-        const catNorm = normalize(`${cat?.name || ''} ${parentCat?.name || ''}`);
-        const coreNorm = normalize(`${p.name} ${cat?.name || ''} ${parentCat?.name || ''} ${variantStr} ${optionStr} ${p.sku || ''} ${p.model_number || ''}`);
-        const coreCompact = compact(coreNorm);
-        const fullNorm = normalize(`${coreNorm} ${p.short_description || ''} ${p.description || ''}`);
+        const entry = searchIdx.get(p.id);
+        if (!entry) continue;
 
         let score = 0;
 
-        if (skuLower === rawQ || modelLower === rawQ) {
+        if (entry.skuLower === rawQ || entry.modelLower === rawQ) {
           score += 1000;
-        } else if (skuLower.includes(rawQ) || modelLower.includes(rawQ)) {
+        } else if (entry.skuLower.includes(rawQ) || entry.modelLower.includes(rawQ)) {
           score += 500;
         }
 
-        if (nameLower.includes(rawQ) || nameNorm.includes(normQ)) {
+        if (entry.nameLower.includes(rawQ) || entry.nameNorm.includes(normQ)) {
           score += 400;
-          if (nameLower.startsWith(rawQ) || nameNorm.startsWith(normQ)) {
+          if (entry.nameLower.startsWith(rawQ) || entry.nameNorm.startsWith(normQ)) {
             score += 220;
           }
-        } else if (compactQ.length >= 3 && nameCompact.includes(compactQ)) {
+        } else if (compactQ.length >= 3 && entry.nameCompact.includes(compactQ)) {
           score += 260;
         }
 
         if (tokens.length > 0) {
-          if (tokens.every(t => nameNorm.includes(t))) {
+          if (tokens.every(t => entry.nameNorm.includes(t))) {
             score += 180;
-            // Bonus for exact word matches in name
-            const nameWords = new Set(nameNorm.split(' '));
             for (const t of tokens) {
-              if (nameWords.has(t)) score += 25;
+              if (entry.nameWords.has(t)) score += 25;
             }
-          } else if (tokens.every(t => coreNorm.includes(t)) || (compactQ.length >= 3 && coreCompact.includes(compactQ))) {
+          } else if (tokens.every(t => entry.coreNorm.includes(t)) || (compactQ.length >= 3 && entry.coreCompact.includes(compactQ))) {
             score += 100;
-          } else if (tokens.every(t => fullNorm.includes(t))) {
+          } else if (tokens.every(t => entry.fullNorm.includes(t))) {
             score += 45;
           }
         }
@@ -597,10 +659,9 @@ export const db = {
       if (scored.length === 0 && tokens.length > 1) {
         const minHits = Math.max(1, Math.ceil(tokens.length / 2));
         for (const p of list) {
-          const cat = p.category_id ? catMap.get(p.category_id) : undefined;
-          const parentCat = cat?.parent_id ? catMap.get(cat.parent_id) : undefined;
-          const coreNorm = normalize(`${p.name} ${cat?.name || ''} ${parentCat?.name || ''}`);
-          const hits = tokens.filter(t => coreNorm.includes(t)).length;
+          const entry = searchIdx.get(p.id);
+          if (!entry) continue;
+          const hits = tokens.filter(t => entry.coreNorm.includes(t)).length;
           if (hits >= minHits) {
             const score = hits * 30 + (p.stock_quantity > 0 ? 5 : 0);
             scored.push({ prod: p, score });
@@ -732,7 +793,8 @@ export const db = {
     };
 
     store.products[index] = updated;
-    await saveDataAsync(store);
+    const changedChunk = Math.floor(index / PRODUCT_CHUNK_SIZE);
+    await saveDataAsync(store, { chunkIndices: [changedChunk] });
     return updated;
   },
 
@@ -1126,14 +1188,19 @@ export const db = {
     if (!store.settings) store.settings = {};
     store.settings.featured_product_ids = cleanIds;
 
-    // Sync is_featured flag across all products
+    // Sync is_featured flag across all products and track only modified chunks
     const idSet = new Set(cleanIds);
-    store.products = store.products.map(p => ({
-      ...p,
-      is_featured: idSet.has(p.id)
-    }));
+    const changedChunks = new Set<number>();
+    store.products = store.products.map((p, idx) => {
+      const nextFeatured = idSet.has(p.id);
+      if (Boolean(p.is_featured) !== nextFeatured) {
+        changedChunks.add(Math.floor(idx / PRODUCT_CHUNK_SIZE));
+        return { ...p, is_featured: nextFeatured };
+      }
+      return p;
+    });
 
-    await saveDataAsync(store);
+    await saveDataAsync(store, { chunkIndices: Array.from(changedChunks) });
     return this.getFeaturedProducts();
   },
 

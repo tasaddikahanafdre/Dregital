@@ -32,6 +32,10 @@ export default function AdminProductsPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'unpublished'>('all');
   const [loading, setLoading] = useState(true);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [displayLimit, setDisplayLimit] = useState(50);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -79,7 +83,7 @@ export default function AdminProductsPage() {
   const loadData = () => {
     setLoading(true);
     Promise.all([
-      fetch('/api/products?limit=300&includeInactive=true').then(r => r.json()),
+      fetch('/api/products?all=true&summary=true&includeInactive=true').then(r => r.json()),
       fetch('/api/categories?includeInactive=true').then(r => r.json())
     ])
       .then(([prodsData, catsData]) => {
@@ -105,6 +109,8 @@ export default function AdminProductsPage() {
     : 0;
 
   const openAddModal = () => {
+    setSaveError(null);
+    setLoadingDetails(false);
     setEditingProduct(null);
     setFormData({
       name: '',
@@ -131,7 +137,7 @@ export default function AdminProductsPage() {
     setIsModalOpen(true);
   };
 
-  const openEditModal = (p: Product) => {
+  const applyProductToForm = (p: Product) => {
     setEditingProduct(p);
     setFormData({
       name: p.name,
@@ -212,8 +218,28 @@ export default function AdminProductsPage() {
       });
     }
     setGalleryImages(allImgs);
+  };
 
+  const openEditModal = async (p: Product) => {
+    setSaveError(null);
+    applyProductToForm(p);
     setIsModalOpen(true);
+
+    // Hydrate full product fields (description, specs, variants, all gallery images) when list uses summary mode
+    if (p.description === undefined || p.specifications === undefined) {
+      setLoadingDetails(true);
+      try {
+        const res = await fetch(`/api/products/${p.id}`);
+        if (res.ok) {
+          const fullProduct: Product = await res.json();
+          applyProductToForm(fullProduct);
+        }
+      } catch (err) {
+        console.error('Failed to hydrate full product details:', err);
+      } finally {
+        setLoadingDetails(false);
+      }
+    }
   };
 
   // Multiple Product Photos Upload from PC -> Supabase bucket 'image'
@@ -307,13 +333,19 @@ export default function AdminProductsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaveError(null);
 
     if (!formData.name.trim()) {
-      alert('Please enter a product name');
+      setSaveError('Please enter a product name.');
       return;
     }
-    if (formData.price === '' || isNaN(Number(formData.price))) {
-      alert('Please enter a valid selling price');
+    if (formData.price === '' || isNaN(Number(formData.price)) || Number(formData.price) < 0) {
+      setSaveError('Please enter a valid selling price (0 or higher).');
+      return;
+    }
+    if (formData.stock_quantity === '' || isNaN(Number(formData.stock_quantity)) || Number(formData.stock_quantity) < 0) {
+      setSaveError('Please enter a valid stock quantity (0 or higher).');
       return;
     }
 
@@ -392,6 +424,7 @@ export default function AdminProductsPage() {
       is_bestseller: formData.is_bestseller
     };
 
+    setSaving(true);
     try {
       if (editingProduct) {
         const res = await fetch(`/api/products/${editingProduct.id}`, {
@@ -404,8 +437,13 @@ export default function AdminProductsPage() {
           setProducts(prev => prev.map(p => p.id === updated.id ? updated : p));
           setIsModalOpen(false);
         } else {
-          const err = await res.json();
-          alert(err.error || 'Failed to update product');
+          const text = await res.text();
+          let errMsg = `Failed to update product (HTTP ${res.status})`;
+          try {
+            const err = JSON.parse(text);
+            if (err?.error) errMsg = err.error;
+          } catch {}
+          setSaveError(errMsg);
         }
       } else {
         const res = await fetch('/api/products', {
@@ -418,12 +456,19 @@ export default function AdminProductsPage() {
           setProducts(prev => [created, ...prev]);
           setIsModalOpen(false);
         } else {
-          const err = await res.json();
-          alert(err.error || 'Failed to create product');
+          const text = await res.text();
+          let errMsg = `Failed to create product (HTTP ${res.status})`;
+          try {
+            const err = JSON.parse(text);
+            if (err?.error) errMsg = err.error;
+          } catch {}
+          setSaveError(errMsg);
         }
       }
-    } catch {
-      alert('Error saving product');
+    } catch (err: any) {
+      setSaveError(err?.message || 'Network error while saving product. Please try again.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -549,7 +594,7 @@ export default function AdminProductsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-800">
-                  {filteredProducts.map((p) => {
+                  {filteredProducts.slice(0, displayLimit).map((p) => {
                     const catName = categories.find(c => c.id === p.category_id)?.name || 'Unassigned';
                     const isPublished = p.is_active !== false;
                     const discount = p.original_price && p.original_price > p.price
@@ -656,6 +701,18 @@ export default function AdminProductsPage() {
                   })}
                 </tbody>
               </table>
+              {filteredProducts.length > displayLimit && (
+                <div className="p-4 border-t border-neutral-800 flex items-center justify-between text-xs text-neutral-400">
+                  <span>Showing {displayLimit} of {filteredProducts.length} matching products</span>
+                  <button
+                    type="button"
+                    onClick={() => setDisplayLimit(prev => prev + 50)}
+                    className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-white font-semibold rounded-lg transition-colors"
+                  >
+                    Load 50 More
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -680,7 +737,12 @@ export default function AdminProductsPage() {
                 </button>
               </div>
 
-              <form onSubmit={handleSave} className="space-y-6">
+              <form noValidate onSubmit={handleSave} className="space-y-6">
+                {loadingDetails && (
+                  <div className="px-3 py-2 bg-neutral-950 border border-neutral-800 rounded-lg text-xs text-neutral-400">
+                    Loading full product details...
+                  </div>
+                )}
                 
                 {/* 1. Basic Information */}
                 <div>
@@ -836,7 +898,7 @@ export default function AdminProductsPage() {
                         Primary Cover Image URL (or paste direct image URL)
                       </label>
                       <input
-                        type="url"
+                        type="text"
                         value={formData.image_url}
                         onChange={(e) => setFormData({ ...formData, image_url: e.target.value })}
                         placeholder="https://...supabase.co/storage/v1/object/public/image/..."
@@ -858,7 +920,7 @@ export default function AdminProductsPage() {
                       </label>
                       <input
                         type="number"
-                        required
+                        step="any"
                         min="0"
                         value={formData.price}
                         onChange={(e) => setFormData({ ...formData, price: e.target.value })}
@@ -873,6 +935,7 @@ export default function AdminProductsPage() {
                       </label>
                       <input
                         type="number"
+                        step="any"
                         min="0"
                         value={formData.original_price}
                         onChange={(e) => setFormData({ ...formData, original_price: e.target.value })}
@@ -1262,6 +1325,7 @@ export default function AdminProductsPage() {
                             />
                             <input
                               type="number"
+                              step="any"
                               placeholder="+/- Price (৳)"
                               value={v.price_adjustment}
                               onChange={(e) => {
@@ -1330,20 +1394,29 @@ export default function AdminProductsPage() {
                   </div>
                 </div>
 
+                {saveError && (
+                  <div className="p-3 bg-red-950/60 border border-red-800 rounded-lg text-xs text-red-300 font-medium flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{saveError}</span>
+                  </div>
+                )}
+
                 {/* Submit Buttons */}
                 <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-800">
                   <button
                     type="button"
                     onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2.5 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+                    disabled={saving}
+                    className="px-4 py-2.5 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="bg-white text-black px-6 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider hover:bg-neutral-200 transition-colors shadow-sm"
+                    disabled={saving || loadingDetails}
+                    className="bg-white text-black px-6 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider hover:bg-neutral-200 transition-colors shadow-sm disabled:opacity-60 cursor-pointer"
                   >
-                    {editingProduct ? 'Save Changes' : 'Create Product'}
+                    {saving ? 'Saving Changes...' : editingProduct ? 'Save Changes' : 'Create Product'}
                   </button>
                 </div>
 
