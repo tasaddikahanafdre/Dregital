@@ -1,14 +1,116 @@
 'use client';
 
-import React from 'react';
-import { Mail } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Mail, Copy, Check, ExternalLink } from 'lucide-react';
+
+const EMAIL_ADDRESS = 'dregital.shop@gmail.com';
+const GMAIL_COMPOSE_URL = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(EMAIL_ADDRESS)}`;
 
 export default function FloatingSocialLinks() {
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const containerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!emailOpen) return;
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setEmailOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEmailOpen(false);
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [emailOpen]);
+
+  const handleCopyEmail = async () => {
+    try {
+      await navigator.clipboard.writeText(EMAIL_ADDRESS);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Fallback for older contexts
+      const input = document.createElement('input');
+      input.value = EMAIL_ADDRESS;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand('copy');
+      document.body.removeChild(input);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
+  };
+
   return (
     <aside
+      ref={containerRef}
       aria-label="Quick contact links"
-      className="fixed right-2.5 bottom-3.5 sm:right-4 sm:bottom-5 z-30 flex flex-col gap-1.5 opacity-75 hover:opacity-100 transition-opacity duration-200"
+      className={`fixed right-2.5 bottom-3.5 sm:right-4 sm:bottom-5 z-30 flex flex-col items-end gap-1.5 transition-opacity duration-200 ${
+        emailOpen ? 'opacity-100' : 'opacity-75 hover:opacity-100'
+      }`}
     >
+      {/* Compact Email Options Popover */}
+      {emailOpen && (
+        <div
+          role="dialog"
+          aria-label="Email options"
+          className="absolute right-11 bottom-0 w-56 bg-white border border-neutral-200 rounded-xl shadow-lg p-3 text-xs text-neutral-800 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-neutral-100">
+            <span className="font-semibold text-neutral-900 truncate select-all">
+              {EMAIL_ADDRESS}
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyEmail}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-neutral-200 hover:border-black text-[10px] font-semibold text-neutral-600 hover:text-black transition-colors shrink-0 cursor-pointer"
+              title="Copy email address"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-600" />
+                  <span className="text-emerald-700">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <a
+              href={GMAIL_COMPOSE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setEmailOpen(false)}
+              className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-black text-white font-semibold hover:bg-neutral-800 transition-colors text-[11px]"
+            >
+              <span>Gmail</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href={`mailto:${EMAIL_ADDRESS}`}
+              onClick={() => setEmailOpen(false)}
+              className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-neutral-300 text-neutral-700 font-semibold hover:border-black hover:text-black transition-colors text-[11px]"
+            >
+              <Mail className="w-3 h-3" />
+              <span>Mail App</span>
+            </a>
+          </div>
+        </div>
+      )}
+
       {/* Facebook */}
       <a
         href="https://www.facebook.com/dregital"
@@ -38,14 +140,20 @@ export default function FloatingSocialLinks() {
       </a>
 
       {/* Email */}
-      <a
-        href="mailto:dregital.shop@gmail.com"
-        title="Email: dregital.shop@gmail.com"
-        aria-label="Email dregital.shop@gmail.com"
-        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/90 backdrop-blur-xs border border-neutral-200 shadow-xs flex items-center justify-center text-neutral-500 hover:text-black hover:border-neutral-400 hover:scale-105 transition-all duration-150"
+      <button
+        type="button"
+        onClick={() => setEmailOpen(prev => !prev)}
+        title={`Email: ${EMAIL_ADDRESS}`}
+        aria-label={`Email options for ${EMAIL_ADDRESS}`}
+        aria-expanded={emailOpen}
+        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/90 backdrop-blur-xs border shadow-xs flex items-center justify-center hover:scale-105 transition-all duration-150 cursor-pointer ${
+          emailOpen
+            ? 'border-black text-black bg-white'
+            : 'border-neutral-200 text-neutral-500 hover:text-black hover:border-neutral-400'
+        }`}
       >
         <Mail className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-      </a>
+      </button>
     </aside>
   );
 }
