@@ -32,12 +32,14 @@ export default function ProductCard({ product }: ProductCardProps) {
           <img
             src={imageUrl}
             alt={product.name}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
             onError={(e) => {
               const target = e.currentTarget;
               if (!target.dataset.fallback) {
                 target.dataset.fallback = 'true';
-                target.src = defaultPlaceholder;
+                target.src = '/placeholder.svg';
               }
             }}
           />

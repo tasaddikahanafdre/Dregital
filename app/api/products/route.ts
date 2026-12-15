@@ -13,6 +13,7 @@ export async function GET(request: NextRequest) {
     const maxPrice = searchParams.get('maxPrice') ? Number(searchParams.get('maxPrice')) : undefined;
     const sortBy = (searchParams.get('sortBy') as any) || 'newest';
     const isAll = searchParams.get('all') === 'true';
+    const isSummary = searchParams.get('summary') === 'true';
     const limit = isAll ? undefined : (searchParams.get('limit') ? Number(searchParams.get('limit')) : 24);
     const offset = searchParams.get('offset') ? Number(searchParams.get('offset')) : 0;
 
@@ -28,6 +29,32 @@ export async function GET(request: NextRequest) {
       limit,
       offset
     });
+
+    if (isSummary) {
+      const summaryProducts = result.products.map(p => ({
+        id: p.id,
+        category_id: p.category_id,
+        name: p.name,
+        slug: p.slug,
+        sku: p.sku,
+        price: p.price,
+        original_price: p.original_price,
+        stock_quantity: p.stock_quantity,
+        low_stock_threshold: p.low_stock_threshold,
+        is_active: p.is_active,
+        is_featured: p.is_featured,
+        is_bestseller: p.is_bestseller,
+        image_url: p.image_url,
+        images: p.images && p.images.length > 0
+          ? [p.images.find(img => img.is_primary) || p.images[0]]
+          : undefined,
+        options: p.options,
+        category: p.category
+          ? { id: p.category.id, name: p.category.name, slug: p.category.slug }
+          : null,
+      }));
+      return NextResponse.json({ products: summaryProducts, total: result.total });
+    }
 
     return NextResponse.json(result);
   } catch (error: any) {

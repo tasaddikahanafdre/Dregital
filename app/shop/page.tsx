@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { ChevronRight, X, Search } from 'lucide-react';
-import ProductCard from '@/components/ProductCard';
+import { ChevronRight } from 'lucide-react';
+import LoadMoreProductGrid from '@/components/LoadMoreProductGrid';
 import { Product, Category } from '@/lib/types';
 
 function ShopContent() {
@@ -11,6 +11,7 @@ function ShopContent() {
   const searchParams = useSearchParams();
 
   const [products, setProducts] = useState<Product[]>([]);
+  const [totalProducts, setTotalProducts] = useState(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -18,6 +19,13 @@ function ShopContent() {
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [selectedCategory, setSelectedCategory] = useState(searchParams.get('category') || '');
   const [sortBy, setSortBy] = useState(searchParams.get('sortBy') || 'newest');
+
+  // Keep filters synced when URL searchParams change (e.g. header search navigation)
+  useEffect(() => {
+    setSearch(searchParams.get('search') || '');
+    setSelectedCategory(searchParams.get('category') || '');
+    setSortBy(searchParams.get('sortBy') || 'newest');
+  }, [searchParams]);
 
   // Load categories
   useEffect(() => {
@@ -28,10 +36,12 @@ function ShopContent() {
       });
   }, []);
 
-  // Fetch products with filters
+  // Fetch initial batch of products with filters
   useEffect(() => {
     setLoading(true);
     const params = new URLSearchParams();
+    params.set('limit', '24');
+    params.set('summary', 'true');
     if (search) params.set('search', search);
     if (selectedCategory) params.set('category', selectedCategory);
     if (sortBy) params.set('sortBy', sortBy);
@@ -41,6 +51,7 @@ function ShopContent() {
       .then(data => {
         if (data && Array.isArray(data.products)) {
           setProducts(data.products);
+          setTotalProducts(typeof data.total === 'number' ? data.total : data.products.length);
         }
       })
       .catch(err => console.error('Fetch products error:', err))
@@ -115,33 +126,39 @@ function ShopContent() {
         <div>
           {loading ? (
             <div className="py-20 text-center text-xs text-neutral-400">Loading catalog...</div>
-          ) : products.length === 0 ? (
-            <div className="w-full border border-black rounded-xl p-12 sm:p-20 text-center bg-white shadow-xs">
-              <div className="max-w-md mx-auto space-y-3">
-                <h3 className="text-lg sm:text-2xl font-bold tracking-tight text-black">
-                  Something exciting is coming. Check back soon.
-                </h3>
-                <p className="text-xs sm:text-sm text-neutral-500 font-light leading-relaxed">
-                  Our catalog is being prepared. Check back shortly for new product additions.
-                </p>
-                {(search || selectedCategory) && (
-                  <div className="pt-2">
-                    <button
-                      onClick={handleResetFilters}
-                      className="bg-black text-white text-xs font-bold uppercase tracking-widest px-6 py-2.5 rounded hover:bg-neutral-800 transition-colors"
-                    >
-                      Clear Filters
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:gap-8">
-              {products.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </div>
+            <LoadMoreProductGrid
+              initialProducts={products}
+              totalCount={totalProducts}
+              categorySlug={selectedCategory || undefined}
+              search={search || undefined}
+              sortBy={sortBy || undefined}
+              gridClassName="grid grid-cols-2 gap-3 sm:gap-6 lg:gap-8"
+              gridSectionClassName="w-full"
+              buttonSectionClassName="w-full flex justify-center pt-8 sm:pt-10 pb-4"
+              emptyState={
+                <div className="w-full border border-black rounded-xl p-12 sm:p-20 text-center bg-white shadow-xs">
+                  <div className="max-w-md mx-auto space-y-3">
+                    <h3 className="text-lg sm:text-2xl font-bold tracking-tight text-black">
+                      Something exciting is coming. Check back soon.
+                    </h3>
+                    <p className="text-xs sm:text-sm text-neutral-500 font-light leading-relaxed">
+                      Our catalog is being prepared. Check back shortly for new product additions.
+                    </p>
+                    {(search || selectedCategory) && (
+                      <div className="pt-2">
+                        <button
+                          onClick={handleResetFilters}
+                          className="bg-black text-white text-xs font-bold uppercase tracking-widest px-6 py-2.5 rounded hover:bg-neutral-800 transition-colors"
+                        >
+                          Clear Filters
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              }
+            />
           )}
         </div>
 

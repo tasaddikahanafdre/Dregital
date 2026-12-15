@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
 import { db } from '@/lib/db';
-import ProductCard from '@/components/ProductCard';
+import LoadMoreProductGrid from '@/components/LoadMoreProductGrid';
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -19,13 +19,14 @@ export default async function CategoryPage({ params }: Props) {
     notFound();
   }
 
-  // Get products in this category
+  // Get initial products in this category + total count
   const [productsResult, allCategories] = await Promise.all([
-    db.getProducts({ categorySlug: slug, limit: 30 }),
+    db.getProducts({ categorySlug: slug, limit: 24 }),
     db.getCategories(true)
   ]);
 
   const products = productsResult.products;
+  const totalProducts = productsResult.total;
   const subcategories = allCategories.filter(c => c.parent_id === category.id);
 
   return (
@@ -68,9 +69,15 @@ export default async function CategoryPage({ params }: Props) {
           </div>
         )}
 
-        {/* Product Listings Grid */}
-        <div>
-          {products.length === 0 ? (
+        {/* Product Listings Grid + MORE Button */}
+        <LoadMoreProductGrid
+          initialProducts={products}
+          totalCount={totalProducts}
+          categorySlug={slug}
+          gridClassName="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6 lg:gap-8"
+          gridSectionClassName="w-full"
+          buttonSectionClassName="w-full flex justify-center pt-8 sm:pt-10 pb-4"
+          emptyState={
             <div className="text-center py-16 sm:py-24 border border-black rounded-xl p-8 bg-white">
               <h3 className="text-lg sm:text-xl font-bold tracking-tight text-black mb-2">
                 No products in {category.name} yet.
@@ -85,14 +92,8 @@ export default async function CategoryPage({ params }: Props) {
                 Back to Home
               </Link>
             </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6 lg:gap-8">
-              {products.map(product => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </div>
-          )}
-        </div>
+          }
+        />
 
       </div>
     </div>

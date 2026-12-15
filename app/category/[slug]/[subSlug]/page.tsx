@@ -3,13 +3,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
 import { db } from '@/lib/db';
-import ProductCard from '@/components/ProductCard';
+import LoadMoreProductGrid from '@/components/LoadMoreProductGrid';
 
 interface Props {
   params: Promise<{ slug: string; subSlug: string }>;
 }
 
-export const revalidate = 60;
+export const revalidate = 0;
 
 export default async function SubcategoryPage({ params }: Props) {
   const { slug, subSlug } = await params;
@@ -22,8 +22,9 @@ export default async function SubcategoryPage({ params }: Props) {
     notFound();
   }
 
-  const productsResult = await db.getProducts({ categorySlug: subSlug, limit: 30 });
+  const productsResult = await db.getProducts({ categorySlug: subSlug, limit: 24 });
   const products = productsResult.products;
+  const totalProducts = productsResult.total;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
@@ -47,21 +48,23 @@ export default async function SubcategoryPage({ params }: Props) {
         )}
       </div>
 
-      {/* Products Grid */}
-      {products.length === 0 ? (
-        <div className="text-center py-16 border border-dashed border-neutral-200 rounded-xl">
-          <p className="text-sm font-bold text-neutral-800 mb-1">No products in this subcategory yet</p>
-          <Link href={`/category/${parentCat.slug}`} className="text-xs font-semibold text-black underline">
-            View all {parentCat.name}
-          </Link>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-          {products.map(product => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
-      )}
+      {/* Products Grid + MORE Button */}
+      <LoadMoreProductGrid
+        initialProducts={products}
+        totalCount={totalProducts}
+        categorySlug={subSlug}
+        gridClassName="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6"
+        gridSectionClassName="w-full"
+        buttonSectionClassName="w-full flex justify-center pt-8 sm:pt-10 pb-4"
+        emptyState={
+          <div className="text-center py-16 border border-dashed border-neutral-200 rounded-xl">
+            <p className="text-sm font-bold text-neutral-800 mb-1">No products in this subcategory yet</p>
+            <Link href={`/category/${parentCat.slug}`} className="text-xs font-semibold text-black underline">
+              View all {parentCat.name}
+            </Link>
+          </div>
+        }
+      />
     </div>
   );
 }
