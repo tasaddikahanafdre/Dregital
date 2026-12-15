@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import Header from './Header';
 import Footer from './Footer';
 import CartDrawer from './CartDrawer';
+import FloatingSocialLinks from './FloatingSocialLinks';
 
 export default function LayoutShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -26,6 +27,7 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
         {children}
       </main>
       <Footer />
+      <FloatingSocialLinks />
     </div>
   );
 }
