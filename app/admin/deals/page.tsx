@@ -62,7 +62,7 @@ export default function AdminDealsPage() {
       setLoading(true);
       const [resDeals, resProducts] = await Promise.all([
         fetch('/api/deals?all=true'),
-        fetch('/api/products?all=true&includeInactive=true')
+        fetch('/api/products?all=true&summary=true&includeInactive=true')
       ]);
 
       if (resDeals.ok) {
