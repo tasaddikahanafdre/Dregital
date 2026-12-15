@@ -2,9 +2,9 @@ import React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { db } from '@/lib/db';
+import ProductCard from '@/components/ProductCard';
 import CategorySlider from '@/components/CategorySlider';
 import HeroSlider from '@/components/HeroSlider';
-import LoadMoreProductGrid from '@/components/LoadMoreProductGrid';
 
 export const metadata: Metadata = {
   title: 'Dregital',
@@ -13,15 +13,13 @@ export const metadata: Metadata = {
 export const revalidate = 0; // Dynamic data for instant admin updates
 
 export default async function HomePage() {
-  const [categories, featuredProducts, banners, productsMeta] = await Promise.all([
+  const [categories, featuredProducts, banners] = await Promise.all([
     db.getCategories(false),
     db.getFeaturedProducts(),
-    db.getBanners(false),
-    db.getProducts({ limit: 1 })
+    db.getBanners(false)
   ]);
 
   const products = featuredProducts.slice(0, 9);
-  const totalProducts = productsMeta.total;
 
   return (
     <div className="w-full bg-white text-black min-h-screen flex flex-col justify-between overflow-x-hidden">
@@ -44,16 +42,9 @@ export default async function HomePage() {
           <CategorySlider categories={categories} />
         </section>
 
-        {/* 5 & 6. PRODUCT GRID (initial 3x3 Featured Products) + MORE BUTTON (loads 35 products at a time) */}
-        <LoadMoreProductGrid
-          initialProducts={products}
-          totalCount={totalProducts}
-          excludeInitialIds={true}
-          batchSize={35}
-          gridClassName="grid grid-cols-3 gap-2 sm:gap-6 lg:gap-8"
-          gridSectionClassName="w-full"
-          buttonSectionClassName="w-full flex justify-center pt-2 pb-6"
-          emptyState={
+        {/* 5. PRODUCT GRID: 3x3 Grid (3 columns × 3 rows = 9 products). */}
+        <section className="w-full">
+          {products.length === 0 ? (
             <div className="w-full border border-black rounded-xl p-8 sm:p-20 text-center bg-white shadow-xs">
               <div className="max-w-md mx-auto space-y-3">
                 <div className="w-10 h-10 sm:w-12 sm:h-12 bg-black text-white rounded-full mx-auto flex items-center justify-center mb-3 sm:mb-4">
@@ -75,8 +66,24 @@ export default async function HomePage() {
                 </div>
               </div>
             </div>
-          }
-        />
+          ) : (
+            <div className="grid grid-cols-3 gap-2 sm:gap-6 lg:gap-8">
+              {products.map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 6. MORE BUTTON: Centered black rounded rectangular button with white "MORE" text underneath the product grid */}
+        <section className="w-full flex justify-center pt-2 pb-6">
+          <Link
+            href="/shop"
+            className="inline-flex items-center justify-center bg-black text-white text-xs sm:text-sm font-bold uppercase tracking-widest px-12 sm:px-16 py-3.5 rounded-lg hover:bg-neutral-800 transition-colors shadow-xs"
+          >
+            MORE
+          </Link>
+        </section>
 
       </div>
     </div>

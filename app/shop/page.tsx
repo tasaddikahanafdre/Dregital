@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Search, X } from 'lucide-react';
 import LoadMoreProductGrid from '@/components/LoadMoreProductGrid';
 import { Product, Category } from '@/lib/types';
 
@@ -17,15 +17,26 @@ function ShopContent() {
 
   // Filters state
   const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
   const [selectedCategory, setSelectedCategory] = useState(searchParams.get('category') || '');
   const [sortBy, setSortBy] = useState(searchParams.get('sortBy') || 'newest');
 
   // Keep filters synced when URL searchParams change (e.g. header search navigation)
   useEffect(() => {
-    setSearch(searchParams.get('search') || '');
+    const urlSearch = searchParams.get('search') || '';
+    setSearch(urlSearch);
+    setSearchInput(urlSearch);
     setSelectedCategory(searchParams.get('category') || '');
     setSortBy(searchParams.get('sortBy') || 'newest');
   }, [searchParams]);
+
+  // Debounce on-page search input into active search query
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(searchInput.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   // Load categories
   useEffect(() => {
@@ -38,15 +49,16 @@ function ShopContent() {
 
   // Fetch initial batch of products with filters (35 at a time)
   useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     const params = new URLSearchParams();
     params.set('limit', '35');
     params.set('summary', 'true');
     if (search) params.set('search', search);
     if (selectedCategory) params.set('category', selectedCategory);
-    if (sortBy) params.set('sortBy', sortBy);
+    if (sortBy) params.set('sortBy', search && sortBy === 'newest' ? 'relevance' : sortBy);
 
-    fetch(`/api/products?${params.toString()}`)
+    fetch(`/api/products?${params.toString()}`, { signal: controller.signal })
       .then(res => res.json())
       .then(data => {
         if (data && Array.isArray(data.products)) {
@@ -54,15 +66,29 @@ function ShopContent() {
           setTotalProducts(typeof data.total === 'number' ? data.total : data.products.length);
         }
       })
-      .catch(err => console.error('Fetch products error:', err))
-      .finally(() => setLoading(false));
+      .catch(err => {
+        if (err?.name !== 'AbortError') {
+          console.error('Fetch products error:', err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
   }, [search, selectedCategory, sortBy]);
 
   const handleResetFilters = () => {
     setSearch('');
+    setSearchInput('');
     setSelectedCategory('');
     setSortBy('newest');
     router.push('/shop');
+  };
+
+  const handleShopSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSearch(searchInput.trim());
   };
 
   return (
@@ -122,6 +148,50 @@ function ShopContent() {
           </div>
         </div>
 
+        {/* Search & Sort Controls */}
+        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+          <form onSubmit={handleShopSearchSubmit} className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search products, categories, SKU or Bangla keywords..."
+              className="w-full bg-white pl-9 pr-8 py-2 border border-neutral-300 rounded-lg text-xs sm:text-sm text-black placeholder:text-neutral-400 focus:outline-hidden focus:border-black"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setSearch('');
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-black"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </form>
+
+          <div className="flex items-center justify-between sm:justify-end gap-3 text-xs">
+            <span className="text-neutral-500">
+              {loading ? 'Loading...' : `${totalProducts.toLocaleString()} ${totalProducts === 1 ? 'product' : 'products'}${search ? ` for "${search}"` : ''}`}
+            </span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="bg-white border border-neutral-300 rounded-lg px-3 py-2 text-xs font-medium text-black focus:outline-hidden focus:border-black"
+              aria-label="Sort products"
+            >
+              <option value="newest">{search ? 'Best Match' : 'Newest First'}</option>
+              <option value="price_asc">Price: Low to High</option>
+              <option value="price_desc">Price: High to Low</option>
+              <option value="popular">Most Popular</option>
+            </select>
+          </div>
+        </div>
+
         {/* Product Grid Area */}
         <div>
           {loading ? (
@@ -132,7 +202,7 @@ function ShopContent() {
               totalCount={totalProducts}
               categorySlug={selectedCategory || undefined}
               search={search || undefined}
-              sortBy={sortBy || undefined}
+              sortBy={search && sortBy === 'newest' ? 'relevance' : sortBy || undefined}
               batchSize={35}
               gridClassName="grid grid-cols-2 gap-3 sm:gap-6 lg:gap-8"
               gridSectionClassName="w-full"
@@ -141,10 +211,14 @@ function ShopContent() {
                 <div className="w-full border border-black rounded-xl p-12 sm:p-20 text-center bg-white shadow-xs">
                   <div className="max-w-md mx-auto space-y-3">
                     <h3 className="text-lg sm:text-2xl font-bold tracking-tight text-black">
-                      Something exciting is coming. Check back soon.
+                      {search || selectedCategory
+                        ? `No products found${search ? ` for "${search}"` : ''}`
+                        : 'Something exciting is coming. Check back soon.'}
                     </h3>
                     <p className="text-xs sm:text-sm text-neutral-500 font-light leading-relaxed">
-                      Our catalog is being prepared. Check back shortly for new product additions.
+                      {search || selectedCategory
+                        ? 'Try checking your spelling, using fewer keywords, or clearing active filters.'
+                        : 'Our catalog is being prepared. Check back shortly for new product additions.'}
                     </p>
                     {(search || selectedCategory) && (
                       <div className="pt-2">

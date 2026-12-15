@@ -461,13 +461,14 @@ export const db = {
     bestseller?: boolean;
     minPrice?: number;
     maxPrice?: number;
-    sortBy?: 'newest' | 'price_asc' | 'price_desc' | 'popular';
+    sortBy?: 'relevance' | 'newest' | 'price_asc' | 'price_desc' | 'popular';
     limit?: number;
     offset?: number;
     includeInactive?: boolean;
     excludeIds?: string[];
   } = {}): Promise<{ products: Product[]; total: number }> {
     const store = await loadDataAsync();
+    const catMap = new Map(store.categories.map(c => [c.id, c]));
     let list = [...store.products];
 
     // Filter inactive products unless requested (e.g., in admin dashboard)
@@ -496,24 +497,119 @@ export const db = {
     if (options.minPrice !== undefined) list = list.filter(p => p.price >= options.minPrice!);
     if (options.maxPrice !== undefined) list = list.filter(p => p.price <= options.maxPrice!);
 
-    if (options.search) {
-      const q = options.search.toLowerCase();
-      list = list.filter(p =>
-        p.name.toLowerCase().includes(q) ||
-        (p.description && p.description.toLowerCase().includes(q)) ||
-        (p.sku && p.sku.toLowerCase().includes(q))
-      );
+    const searchScores = new Map<string, number>();
+
+    if (options.search && options.search.trim()) {
+      const normalize = (s: string) =>
+        s.toLowerCase().replace(/[-_.,/()&+:;'"!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const compact = (s: string) => s.replace(/\s+/g, '');
+
+      const rawQ = options.search.trim().toLowerCase();
+      const normQ = normalize(options.search);
+      const compactQ = compact(normQ);
+      const tokens = normQ.split(' ').filter(Boolean);
+
+      const scored: { prod: Product; score: number }[] = [];
+
+      for (const p of list) {
+        const cat = p.category_id ? catMap.get(p.category_id) : undefined;
+        const parentCat = cat?.parent_id ? catMap.get(cat.parent_id) : undefined;
+        const variantStr = Array.isArray(p.variants)
+          ? p.variants.map(v => `${v.variant_name || ''} ${v.variant_value || ''}`).join(' ')
+          : '';
+        const optionStr = Array.isArray(p.options)
+          ? p.options.map(o => `${o.name || ''} ${(o.values || []).join(' ')}`).join(' ')
+          : '';
+
+        const skuLower = (p.sku || '').toLowerCase();
+        const modelLower = (p.model_number || '').toLowerCase();
+        const nameLower = p.name.toLowerCase();
+        const nameNorm = normalize(p.name);
+        const nameCompact = compact(nameNorm);
+        const catNorm = normalize(`${cat?.name || ''} ${parentCat?.name || ''}`);
+        const coreNorm = normalize(`${p.name} ${cat?.name || ''} ${parentCat?.name || ''} ${variantStr} ${optionStr} ${p.sku || ''} ${p.model_number || ''}`);
+        const coreCompact = compact(coreNorm);
+        const fullNorm = normalize(`${coreNorm} ${p.short_description || ''} ${p.description || ''}`);
+
+        let score = 0;
+
+        if (skuLower === rawQ || modelLower === rawQ) {
+          score += 1000;
+        } else if (skuLower.includes(rawQ) || modelLower.includes(rawQ)) {
+          score += 500;
+        }
+
+        if (nameLower.includes(rawQ) || nameNorm.includes(normQ)) {
+          score += 400;
+          if (nameLower.startsWith(rawQ) || nameNorm.startsWith(normQ)) {
+            score += 220;
+          }
+        } else if (compactQ.length >= 3 && nameCompact.includes(compactQ)) {
+          score += 260;
+        }
+
+        if (tokens.length > 0) {
+          if (tokens.every(t => nameNorm.includes(t))) {
+            score += 180;
+            // Bonus for exact word matches in name
+            const nameWords = new Set(nameNorm.split(' '));
+            for (const t of tokens) {
+              if (nameWords.has(t)) score += 25;
+            }
+          } else if (tokens.every(t => coreNorm.includes(t)) || (compactQ.length >= 3 && coreCompact.includes(compactQ))) {
+            score += 100;
+          } else if (tokens.every(t => fullNorm.includes(t))) {
+            score += 45;
+          }
+        }
+
+        if (score > 0) {
+          if (p.stock_quantity > 0) score += 15;
+          scored.push({ prod: p, score });
+        }
+      }
+
+      // If strict all-token search matched nothing for a multi-word query, relax to partial token matching on title/category
+      if (scored.length === 0 && tokens.length > 1) {
+        const minHits = Math.max(1, Math.ceil(tokens.length / 2));
+        for (const p of list) {
+          const cat = p.category_id ? catMap.get(p.category_id) : undefined;
+          const parentCat = cat?.parent_id ? catMap.get(cat.parent_id) : undefined;
+          const coreNorm = normalize(`${p.name} ${cat?.name || ''} ${parentCat?.name || ''}`);
+          const hits = tokens.filter(t => coreNorm.includes(t)).length;
+          if (hits >= minHits) {
+            const score = hits * 30 + (p.stock_quantity > 0 ? 5 : 0);
+            scored.push({ prod: p, score });
+          }
+        }
+      }
+
+      list = scored.map(s => {
+        searchScores.set(s.prod.id, s.score);
+        return s.prod;
+      });
     }
 
-    if (options.sortBy === 'price_asc') list.sort((a, b) => a.price - b.price);
-    else if (options.sortBy === 'price_desc') list.sort((a, b) => b.price - a.price);
-    else if (options.sortBy === 'popular') list.sort((a, b) => (b.rating_count || 0) - (a.rating_count || 0));
-    else list.sort((a, b) => new Date(b.created_at || '').getTime() - new Date(a.created_at || '').getTime());
+    if (options.sortBy === 'price_asc') {
+      list.sort((a, b) => a.price - b.price);
+    } else if (options.sortBy === 'price_desc') {
+      list.sort((a, b) => b.price - a.price);
+    } else if (options.sortBy === 'popular') {
+      list.sort((a, b) => (b.rating_count || 0) - (a.rating_count || 0));
+    } else if (options.search && searchScores.size > 0) {
+      list.sort((a, b) => {
+        const diff = (searchScores.get(b.id) || 0) - (searchScores.get(a.id) || 0);
+        if (diff !== 0) return diff;
+        return new Date(b.created_at || '').getTime() - new Date(a.created_at || '').getTime();
+      });
+    } else {
+      list.sort((a, b) => new Date(b.created_at || '').getTime() - new Date(a.created_at || '').getTime());
+    }
 
     // Populate category info
     const enrichedList = list.map(prod => ({
       ...prod,
-      category: store.categories.find(c => c.id === prod.category_id) || null
+      category: (prod.category_id ? catMap.get(prod.category_id) : undefined) || null
     }));
 
     const total = enrichedList.length;
