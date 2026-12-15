@@ -62,7 +62,7 @@ export default function FloatingSocialLinks() {
         <div
           role="dialog"
           aria-label="Email options"
-          className="absolute right-11 bottom-0 w-56 bg-white border border-neutral-200 rounded-xl shadow-lg p-3 text-xs text-neutral-800 space-y-2"
+          className="absolute right-11 bottom-0 w-64 max-w-[calc(100vw-4rem)] bg-white border border-neutral-200 rounded-xl shadow-lg p-3 text-xs text-neutral-800 space-y-2"
         >
           <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-neutral-100">
             <span className="font-semibold text-neutral-900 truncate select-all">
