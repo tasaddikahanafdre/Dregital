@@ -282,3 +282,24 @@ export interface ExpenseRecord {
   notes?: string;
   created_at?: string;
 }
+
+// 5. CUSTOMER ACCOUNTS & PERSONALIZATION
+export interface CustomerProfile {
+  id: string;
+  auth_user_id?: string | null;
+  email?: string | null;
+  full_name: string;
+  phone?: string | null;
+  district?: string | null;
+  area?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  avatar_url?: string | null;
+  provider?: 'google' | 'email' | 'guest' | string;
+  cookie_consent?: 'all' | 'essential' | null;
+  preferred_category_ids?: string[];
+  viewed_product_ids?: string[];
+  last_login_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}

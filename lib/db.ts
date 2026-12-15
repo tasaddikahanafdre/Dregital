@@ -14,7 +14,8 @@ import {
   DealPage,
   GlobalSEOSettings,
   ExpenseRecord,
-  SEOMetadata
+  SEOMetadata,
+  CustomerProfile
 } from './types';
 import { getCategoryIconUrl, matchCategoryIcon } from './categoryIcons';
 
@@ -591,6 +592,95 @@ async function saveDataAsync(
   }
 }
 
+const CUSTOMERS_SETTING_KEY = 'dregital_customers';
+const LOCAL_CUSTOMERS_FILE = path.join(process.cwd(), 'data', 'customers_data.json');
+let cachedCustomersList: CustomerProfile[] | null = null;
+let lastCustomersFetchTime = 0;
+
+function normalizePhoneTail(phone?: string | null): string {
+  return (phone || '').replace(/\D/g, '').slice(-10);
+}
+
+async function loadCustomersAsync(): Promise<CustomerProfile[]> {
+  const now = Date.now();
+  if (cachedCustomersList && now - lastCustomersFetchTime < 15000) {
+    return cachedCustomersList;
+  }
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('setting_value')
+        .eq('setting_key', CUSTOMERS_SETTING_KEY)
+        .maybeSingle();
+
+      if (!error && Array.isArray(data?.setting_value)) {
+        cachedCustomersList = data.setting_value as CustomerProfile[];
+        lastCustomersFetchTime = Date.now();
+        return cachedCustomersList;
+      }
+      if (!error && !data) {
+        cachedCustomersList = [];
+        lastCustomersFetchTime = Date.now();
+        return cachedCustomersList;
+      }
+    } catch (e) {
+      console.error('Error loading customers from Supabase:', e);
+    }
+  }
+
+  if (fs.existsSync(LOCAL_CUSTOMERS_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_CUSTOMERS_FILE, 'utf-8'));
+      if (Array.isArray(parsed)) {
+        cachedCustomersList = parsed;
+        lastCustomersFetchTime = Date.now();
+        return parsed;
+      }
+    } catch {
+      // ignore local parse error
+    }
+  }
+
+  return cachedCustomersList || [];
+}
+
+async function saveCustomersAsync(customers: CustomerProfile[]): Promise<void> {
+  cachedCustomersList = customers;
+  lastCustomersFetchTime = Date.now();
+
+  if (!process.env.VERCEL) {
+    try {
+      const dir = path.dirname(LOCAL_CUSTOMERS_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(LOCAL_CUSTOMERS_FILE, JSON.stringify(customers), 'utf-8');
+    } catch (e) {
+      console.error('Failed to save local customers file:', e);
+    }
+  }
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    try {
+      const { error } = await supabase.from('store_settings').upsert(
+        {
+          setting_key: CUSTOMERS_SETTING_KEY,
+          setting_value: customers,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'setting_key' }
+      );
+      if (error) {
+        console.error('Error saving customers to Supabase:', error);
+      }
+    } catch (e) {
+      console.error('Failed to save customers to Supabase:', e);
+    }
+  }
+}
+
 export const db = {
   // PRODUCTS
   async getProducts(options: {
@@ -1104,6 +1194,11 @@ export const db = {
     const count = store.orders.length + 1001;
     const orderNumber = `DRG-${new Date().getFullYear()}-${count}`;
 
+    const deliveredAddress = orderData.delivery_address || orderData.shipping_address || '';
+    const resolvedDistrict = orderData.district || orderData.shipping_district || 'Dhaka';
+    const resolvedArea = orderData.area || orderData.shipping_city || '';
+    const resolvedNotes = orderData.notes || orderData.customer_notes || null;
+
     const newOrder: Order = {
       id,
       order_number: orderNumber,
@@ -1111,9 +1206,12 @@ export const db = {
       customer_name: orderData.customer_name || 'Guest Customer',
       customer_phone: orderData.customer_phone || '',
       customer_email: orderData.customer_email || null,
-      shipping_address: orderData.shipping_address || '',
-      shipping_city: orderData.shipping_city || 'Dhaka',
-      shipping_district: orderData.shipping_district || 'Dhaka',
+      delivery_address: deliveredAddress,
+      shipping_address: deliveredAddress,
+      district: resolvedDistrict,
+      shipping_district: resolvedDistrict,
+      area: resolvedArea,
+      shipping_city: resolvedArea || resolvedDistrict,
       order_status: 'Pending',
       payment_method: orderData.payment_method || 'Cash on Delivery',
       payment_status: 'Pending',
@@ -1121,20 +1219,27 @@ export const db = {
       delivery_charge: Number(orderData.delivery_charge) || 0,
       discount_amount: Number(orderData.discount_amount) || 0,
       total_amount: Number(orderData.total_amount) || 0,
-      customer_notes: orderData.customer_notes || null,
+      notes: resolvedNotes,
+      customer_notes: resolvedNotes,
       admin_notes: null,
       items: orderData.items || [],
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
 
-    // Decrement stock for ordered items
+    // Decrement stock for ordered items and track modified chunks for fast incremental persistence
+    const modifiedChunks = new Set<number>();
+    const purchasedCategoryIds: string[] = [];
     if (Array.isArray(newOrder.items)) {
       for (const item of newOrder.items) {
         const prodIndex = store.products.findIndex(p => p.id === item.product_id);
         if (prodIndex !== -1) {
           const currentQty = store.products[prodIndex].stock_quantity;
           store.products[prodIndex].stock_quantity = Math.max(0, currentQty - (item.quantity || 1));
+          modifiedChunks.add(Math.floor(prodIndex / PRODUCT_CHUNK_SIZE));
+          if (store.products[prodIndex].category_id) {
+            purchasedCategoryIds.push(store.products[prodIndex].category_id!);
+          }
         }
       }
     }
@@ -1149,7 +1254,28 @@ export const db = {
     }
 
     store.orders.unshift(newOrder);
-    await saveDataAsync(store);
+    if (modifiedChunks.size > 0) {
+      await saveDataAsync(store, { chunkIndices: Array.from(modifiedChunks) });
+    } else {
+      await saveDataAsync(store, { productsUnchanged: true });
+    }
+
+    // Auto-collect and save customer contact & delivery info (works for both signed-in and guest orders)
+    try {
+      await this.upsertCustomerProfile({
+        auth_user_id: newOrder.customer_id || undefined,
+        email: newOrder.customer_email || undefined,
+        full_name: newOrder.customer_name,
+        phone: newOrder.customer_phone,
+        district: resolvedDistrict,
+        area: resolvedArea,
+        address: deliveredAddress,
+        preferred_category_ids: purchasedCategoryIds,
+      });
+    } catch (e) {
+      console.error('Non-fatal customer profile collection error:', e);
+    }
+
     return newOrder;
   },
 
@@ -1572,5 +1698,284 @@ export const db = {
     store.expenses = store.expenses.filter(e => e.id !== id);
     await saveDataAsync(store);
     return store.expenses.length < initialLen;
+  },
+
+  // --- 5. CUSTOMER ACCOUNTS, ORDER HISTORY & RECOMMENDATIONS ---
+  async getCustomers(): Promise<CustomerProfile[]> {
+    return loadCustomersAsync();
+  },
+
+  async findCustomer(query: { authUserId?: string | null; email?: string | null; phone?: string | null }): Promise<CustomerProfile | null> {
+    const customers = await loadCustomersAsync();
+    const normEmail = (query.email || '').trim().toLowerCase();
+    const phoneTail = normalizePhoneTail(query.phone);
+
+    if (query.authUserId) {
+      const byUid = customers.find(c => c.auth_user_id === query.authUserId);
+      if (byUid) return byUid;
+    }
+    if (normEmail) {
+      const byEmail = customers.find(c => (c.email || '').trim().toLowerCase() === normEmail);
+      if (byEmail) return byEmail;
+    }
+    if (phoneTail.length >= 10) {
+      const byPhone = customers.find(c => normalizePhoneTail(c.phone) === phoneTail);
+      if (byPhone) return byPhone;
+    }
+    return null;
+  },
+
+  async upsertCustomerProfile(
+    input: Partial<CustomerProfile>,
+    options: { allowOverwriteEmpty?: boolean } = {}
+  ): Promise<CustomerProfile> {
+    const customers = await loadCustomersAsync();
+    const normEmail = (input.email || '').trim().toLowerCase();
+    const phoneTail = normalizePhoneTail(input.phone);
+
+    let index = -1;
+    if (input.auth_user_id) {
+      index = customers.findIndex(c => c.auth_user_id === input.auth_user_id);
+    }
+    if (index === -1 && normEmail) {
+      index = customers.findIndex(c => (c.email || '').trim().toLowerCase() === normEmail);
+    }
+    if (index === -1 && phoneTail.length >= 10) {
+      index = customers.findIndex(c => normalizePhoneTail(c.phone) === phoneTail);
+    }
+
+    const now = new Date().toISOString();
+    const existing = index !== -1 ? customers[index] : null;
+
+    const mergedViewed = Array.from(
+      new Set([...(input.viewed_product_ids || []), ...(existing?.viewed_product_ids || [])])
+    ).slice(0, 30);
+
+    const mergedCats = Array.from(
+      new Set([...(input.preferred_category_ids || []), ...(existing?.preferred_category_ids || [])])
+    ).slice(0, 20);
+
+    const pick = (nextVal: string | null | undefined, prevVal: string | null | undefined, fallback = '') => {
+      if (options.allowOverwriteEmpty && nextVal !== undefined) return nextVal || '';
+      if (nextVal !== undefined && nextVal !== null && String(nextVal).trim() !== '') {
+        return String(nextVal).trim();
+      }
+      return prevVal ?? fallback;
+    };
+
+    const nextProfile: CustomerProfile = {
+      id: existing?.id || `cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      auth_user_id: input.auth_user_id ?? existing?.auth_user_id ?? null,
+      email: normEmail || existing?.email || null,
+      full_name: pick(input.full_name, existing?.full_name, 'Customer') || 'Customer',
+      phone: pick(input.phone, existing?.phone, '') || null,
+      district: pick(input.district, existing?.district, '') || null,
+      area: pick(input.area, existing?.area, '') || null,
+      address: pick(input.address, existing?.address, '') || null,
+      notes: options.allowOverwriteEmpty && input.notes !== undefined ? input.notes : (input.notes ?? existing?.notes ?? null),
+      avatar_url: input.avatar_url !== undefined ? input.avatar_url : (existing?.avatar_url ?? null),
+      provider: input.provider || existing?.provider || 'guest',
+      cookie_consent: input.cookie_consent ?? existing?.cookie_consent ?? null,
+      preferred_category_ids: mergedCats,
+      viewed_product_ids: mergedViewed,
+      last_login_at: input.last_login_at || existing?.last_login_at || null,
+      created_at: existing?.created_at || now,
+      updated_at: now,
+    };
+
+    if (index !== -1) {
+      customers[index] = nextProfile;
+    } else {
+      customers.unshift(nextProfile);
+    }
+
+    await saveCustomersAsync(customers);
+    return nextProfile;
+  },
+
+  async getOrdersForCustomer(params: {
+    authUserId?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    guestOrderRefs?: Array<{ order_number: string; phone: string }>;
+  }): Promise<Order[]> {
+    const store = await loadDataAsync();
+    const normEmail = (params.email || '').trim().toLowerCase();
+    const phoneTail = normalizePhoneTail(params.phone);
+    const guestMap = new Map<string, string>();
+    for (const ref of params.guestOrderRefs || []) {
+      if (ref?.order_number && ref?.phone) {
+        guestMap.set(ref.order_number.trim().toLowerCase(), normalizePhoneTail(ref.phone));
+      }
+    }
+
+    if (!params.authUserId && !normEmail && phoneTail.length < 10 && guestMap.size === 0) {
+      return [];
+    }
+
+    const matched = (store.orders || []).filter((o) => {
+      if (params.authUserId && o.customer_id === params.authUserId) return true;
+      if (normEmail && (o.customer_email || '').trim().toLowerCase() === normEmail) return true;
+      if (phoneTail.length >= 10 && normalizePhoneTail(o.customer_phone) === phoneTail) return true;
+      const gPhone = guestMap.get((o.order_number || '').trim().toLowerCase());
+      if (gPhone && gPhone.length >= 10 && normalizePhoneTail(o.customer_phone) === gPhone) return true;
+      return false;
+    });
+
+    return matched.sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+  },
+
+  async getRecommendedProducts(params: {
+    authUserId?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    guestOrderRefs?: Array<{ order_number: string; phone: string }>;
+    viewedProductIds?: string[];
+    limit?: number;
+  }): Promise<{ products: Product[]; source: 'purchases' | 'views' | 'featured'; basedOn: string[] }> {
+    const store = await loadDataAsync();
+    const limit = params.limit || 8;
+    const { byId, catById } = getProductLookupMaps(store);
+
+    const customerOrders = await this.getOrdersForCustomer({
+      authUserId: params.authUserId,
+      email: params.email,
+      phone: params.phone,
+      guestOrderRefs: params.guestOrderRefs,
+    });
+
+    const purchasedIds = new Set<string>();
+    const categoryScores = new Map<string, number>();
+    const keywordScores = new Map<string, number>();
+    let priceSum = 0;
+    let priceCount = 0;
+    const reasonCatNames = new Set<string>();
+
+    const stopWords = new Set(['for', 'with', 'and', 'the', 'pro', 'max', 'mini', 'new', 'pcs', 'set', 'pack']);
+
+    // 1. Weight past purchase history heavily
+    customerOrders.forEach((order, orderIdx) => {
+      const recencyBoost = Math.max(1, 3 - orderIdx * 0.35);
+      for (const item of order.items || []) {
+        if (!item.product_id) continue;
+        purchasedIds.add(item.product_id);
+        const prod = byId.get(item.product_id);
+        const unitPrice = Number(item.product_price) || prod?.price || 0;
+        if (unitPrice > 0) {
+          priceSum += unitPrice;
+          priceCount += 1;
+        }
+
+        if (prod?.category_id) {
+          const cat = catById.get(prod.category_id);
+          categoryScores.set(prod.category_id, (categoryScores.get(prod.category_id) || 0) + 12 * recencyBoost);
+          if (cat?.name) reasonCatNames.add(cat.name);
+          if (cat?.parent_id) {
+            categoryScores.set(cat.parent_id, (categoryScores.get(cat.parent_id) || 0) + 5 * recencyBoost);
+          }
+        }
+
+        const nameSource = prod?.name || item.product_name || '';
+        for (const word of nameSource.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)) {
+          if (word.length >= 3 && !stopWords.has(word)) {
+            keywordScores.set(word, (keywordScores.get(word) || 0) + 2.5 * recencyBoost);
+          }
+        }
+      }
+    });
+
+    const hasPurchases = purchasedIds.size > 0;
+
+    // 2. Also factor in recent views (from cookies or saved profile)
+    const viewedIds = (params.viewedProductIds || []).slice(0, 20);
+    viewedIds.forEach((pid, idx) => {
+      const prod = byId.get(pid);
+      if (!prod) return;
+      const viewBoost = Math.max(0.5, 1.5 - idx * 0.08);
+      if (prod.category_id) {
+        const cat = catById.get(prod.category_id);
+        categoryScores.set(prod.category_id, (categoryScores.get(prod.category_id) || 0) + 4 * viewBoost);
+        if (!hasPurchases && cat?.name) reasonCatNames.add(cat.name);
+        if (cat?.parent_id) {
+          categoryScores.set(cat.parent_id, (categoryScores.get(cat.parent_id) || 0) + 1.5 * viewBoost);
+        }
+      }
+    });
+
+    const hasViews = !hasPurchases && categoryScores.size > 0;
+    const avgPrice = priceCount > 0 ? priceSum / priceCount : 0;
+
+    const toLightProduct = (p: Product): Product => ({
+      ...p,
+      description: undefined,
+      short_description: undefined,
+      specifications: undefined,
+      variants: undefined,
+      cost_price: undefined,
+      category: (p.category_id ? catById.get(p.category_id) : undefined) || null,
+      images: p.images && p.images.length > 0
+        ? [p.images.find(img => img.is_primary) || p.images[0]]
+        : undefined,
+    });
+
+    if (categoryScores.size === 0) {
+      const fallback = (await this.getFeaturedProducts()).slice(0, limit).map(toLightProduct);
+      return { products: fallback, source: 'featured', basedOn: [] };
+    }
+
+    const scored: { prod: Product; score: number }[] = [];
+    for (const p of store.products) {
+      if (p.is_active === false || p.stock_quantity <= 0) continue;
+      if (purchasedIds.has(p.id)) continue;
+
+      let score = 0;
+      if (p.category_id) {
+        score += categoryScores.get(p.category_id) || 0;
+        const cat = catById.get(p.category_id);
+        if (cat?.parent_id) {
+          score += (categoryScores.get(cat.parent_id) || 0) * 0.6;
+        }
+      }
+
+      if (keywordScores.size > 0 && p.name) {
+        const lowerName = p.name.toLowerCase();
+        for (const [kw, kwWeight] of keywordScores.entries()) {
+          if (lowerName.includes(kw)) score += kwWeight;
+        }
+      }
+
+      if (score > 0 && avgPrice > 0 && p.price > 0) {
+        const ratio = Math.min(p.price, avgPrice) / Math.max(p.price, avgPrice);
+        score += ratio * 2;
+      }
+
+      if (score > 0) {
+        if (p.is_bestseller) score += 1.5;
+        if (p.is_featured) score += 1;
+        scored.push({ prod: p, score });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const chosen = scored.slice(0, limit).map(s => toLightProduct(s.prod));
+
+    if (chosen.length < limit) {
+      const seen = new Set(chosen.map(p => p.id));
+      for (const fp of await this.getFeaturedProducts()) {
+        if (!seen.has(fp.id) && !purchasedIds.has(fp.id)) {
+          chosen.push(toLightProduct(fp));
+          seen.add(fp.id);
+          if (chosen.length >= limit) break;
+        }
+      }
+    }
+
+    return {
+      products: chosen,
+      source: hasPurchases ? 'purchases' : hasViews ? 'views' : 'featured',
+      basedOn: Array.from(reasonCatNames).slice(0, 3),
+    };
   }
 };

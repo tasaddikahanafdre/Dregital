@@ -17,6 +17,14 @@ import {
 import { useCart } from '@/lib/CartContext';
 import { BANGLADESH_DISTRICTS } from '@/lib/bangladeshDistricts';
 import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
+import {
+  COOKIE_CONSENT_KEY,
+  allowsPersonalizationCookies,
+  getBrowserCheckoutProfile,
+  getBrowserCookie,
+  saveBrowserCheckoutProfile,
+  saveBrowserRecentOrder,
+} from '@/lib/customerCookies';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -31,6 +39,8 @@ export default function CheckoutPage() {
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentMethod] = useState<'Cash on Delivery'>('Cash on Delivery');
+  const [saveCustomerInfo, setSaveCustomerInfo] = useState(true);
+  const [signedInUser, setSignedInUser] = useState<{ fullName: string; email: string } | null>(null);
 
   // Coupon state
   const [couponInput, setCouponInput] = useState('');
@@ -50,12 +60,50 @@ export default function CheckoutPage() {
   // Selected district options
   const selectedDistrictData = BANGLADESH_DISTRICTS.find(d => d.name === district) || BANGLADESH_DISTRICTS[0];
 
-  // When district changes, update area to first area
+  // Auto-fill from saved cookie or signed-in customer profile (login always optional)
   useEffect(() => {
-    if (selectedDistrictData.areas.length > 0) {
+    const cookieProf = getBrowserCheckoutProfile();
+    if (cookieProf.full_name) setFullName(cookieProf.full_name);
+    if (cookieProf.phone) setPhone(cookieProf.phone);
+    if (cookieProf.email) setEmail(cookieProf.email);
+    if (cookieProf.district && BANGLADESH_DISTRICTS.some(d => d.name === cookieProf.district)) {
+      setDistrict(cookieProf.district);
+    }
+    if (cookieProf.area) setArea(cookieProf.area);
+    if (cookieProf.address) setAddress(cookieProf.address);
+    if (cookieProf.notes) setNotes(cookieProf.notes);
+
+    const consent = getBrowserCookie(COOKIE_CONSENT_KEY);
+    setSaveCustomerInfo(allowsPersonalizationCookies(consent));
+
+    fetch('/api/account/me')
+      .then(r => r.json())
+      .then(data => {
+        if (data?.authenticated && data.user) {
+          setSignedInUser({ fullName: data.user.fullName, email: data.user.email });
+        }
+        const p = data?.profile;
+        if (p) {
+          if (p.full_name) setFullName(prev => prev || p.full_name);
+          if (p.phone) setPhone(prev => prev || p.phone);
+          if (p.email) setEmail(prev => prev || p.email);
+          if (p.district && BANGLADESH_DISTRICTS.some(d => d.name === p.district)) {
+            setDistrict(p.district);
+          }
+          if (p.area) setArea(p.area);
+          if (p.address) setAddress(prev => prev || p.address);
+          if (p.notes) setNotes(prev => prev || p.notes);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // When district changes and current area isn't in that district, default to first area
+  useEffect(() => {
+    if (selectedDistrictData.areas.length > 0 && !selectedDistrictData.areas.includes(area)) {
       setArea(selectedDistrictData.areas[0]);
     }
-  }, [district]);
+  }, [district, selectedDistrictData, area]);
 
   // Handle Apply Coupon
   const handleApplyCoupon = async (e: React.FormEvent) => {
@@ -158,6 +206,7 @@ export default function CheckoutPage() {
         discount_amount: discountTotal,
         total_amount: finalTotal,
         coupon_code: appliedCoupon ? appliedCoupon.code : null,
+        save_customer_info: saveCustomerInfo,
         items: cart.map(item => {
           const unitPrice = item.deal_info?.deal_price ?? item.product.price;
           const optionsText = item.selected_options && Object.keys(item.selected_options).length > 0
@@ -191,6 +240,19 @@ export default function CheckoutPage() {
         throw new Error(data.error || 'Failed to place order');
       }
 
+      if (saveCustomerInfo) {
+        saveBrowserCheckoutProfile({
+          full_name: fullName.trim(),
+          email: email.trim(),
+          phone: cleanPhone,
+          district,
+          area,
+          address: address.trim(),
+          notes: notes.trim(),
+        });
+        saveBrowserRecentOrder(data.order_number || data.id, cleanPhone);
+      }
+
       clearCart();
       router.push(`/order-confirmation/${data.id || data.order_number}`);
     } catch (err: any) {
@@ -202,13 +264,31 @@ export default function CheckoutPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-      <div className="pb-6 border-b border-neutral-200 mb-8">
-        <h1 className="text-2xl sm:text-3xl font-black text-black uppercase tracking-tight">
-          Express Checkout
-        </h1>
-        <p className="text-xs text-neutral-500 mt-1">
-          Fast and reliable delivery across all 64 districts in Bangladesh
-        </p>
+      <div className="pb-6 border-b border-neutral-200 mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-black text-black uppercase tracking-tight">
+            Express Checkout
+          </h1>
+          <p className="text-xs text-neutral-500 mt-1">
+            Fast and reliable delivery across all 64 districts in Bangladesh
+          </p>
+        </div>
+
+        {signedInUser ? (
+          <div className="text-xs bg-neutral-100 border border-neutral-200 rounded-xl px-3.5 py-2 flex items-center gap-2 self-start sm:self-auto">
+            <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>
+              Signed in as <strong>{signedInUser.email || signedInUser.fullName}</strong>
+            </span>
+          </div>
+        ) : (
+          <Link
+            href="/account"
+            className="text-xs bg-neutral-50 border border-neutral-200 hover:border-black rounded-xl px-3.5 py-2 text-neutral-700 hover:text-black transition-colors self-start sm:self-auto"
+          >
+            Optional: <strong>Sign in with Google / Account</strong> to save info & view orders
+          </Link>
+        )}
       </div>
 
       {errorMessage && (
@@ -353,6 +433,16 @@ export default function CheckoutPage() {
                 className="w-full text-xs px-3.5 py-2 bg-neutral-50 border border-neutral-300 rounded-lg focus:outline-none focus:border-black"
               />
             </div>
+
+            <label className="flex items-center gap-2 text-xs text-neutral-600 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={saveCustomerInfo}
+                onChange={(e) => setSaveCustomerInfo(e.target.checked)}
+                className="accent-black rounded"
+              />
+              <span>Save my email, phone, and address for faster checkout next time</span>
+            </label>
           </div>
 
           {/* Payment Method Block (COD Only) */}

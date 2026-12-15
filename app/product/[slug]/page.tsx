@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import ProductGallery from '@/components/ProductGallery';
 import ProductPurchaseSection from '@/components/ProductPurchaseSection';
 import ProductCard from '@/components/ProductCard';
+import ProductViewTracker from '@/components/ProductViewTracker';
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -57,6 +58,7 @@ export default async function ProductDetailPage({ params }: Props) {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+      <ProductViewTracker productId={product.id} categoryId={product.category_id} />
       
       {/* Breadcrumb */}
       <nav className="text-xs text-neutral-400 mb-8 flex items-center gap-1.5 flex-wrap">
