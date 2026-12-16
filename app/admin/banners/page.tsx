@@ -15,9 +15,12 @@ import {
   Eye, 
   EyeOff,
   MoveUp,
-  MoveDown
+  MoveDown,
+  Video
 } from 'lucide-react';
 import { Banner } from '@/lib/types';
+import { isVideoUrl } from '@/lib/utils';
+import { getSupabaseBrowserClient } from '@/lib/supabase';
 
 export default function AdminBannersPage() {
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -147,13 +150,65 @@ export default function AdminBannersPage() {
     setIsModalOpen(true);
   };
 
-  // Upload 16:9 Banner Photo from PC to Supabase image bucket
+  // Upload 16:9 Banner Photo or Video directly to Supabase Storage (signed upload bypasses Vercel 4.5MB body cap)
   const handleBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const isVideo =
+      file.type.startsWith('video/') ||
+      /\.(mp4|webm|mov|m4v|ogv|ogg)$/i.test(file.name);
+
+    const maxBytes = isVideo ? 50 * 1024 * 1024 : 15 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      alert(
+        isVideo
+          ? 'Video file is too large (max 50MB). Compress to 1080p/720p MP4 for fast homepage loading.'
+          : 'Image file is too large (max 15MB).'
+      );
+      return;
+    }
 
     setUploadingImage(true);
     try {
+      // 1. Prefer direct signed upload to Supabase Storage for all 16:9 videos (and images when Supabase client is available)
+      const supabase = getSupabaseBrowserClient();
+      if (supabase) {
+        const signRes = await fetch('/api/upload/signed', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: file.name,
+            contentType: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+            folder: 'banners',
+          }),
+        });
+
+        if (signRes.ok) {
+          const signed = await signRes.json();
+          if (signed.bucket && signed.path && signed.token && signed.publicUrl) {
+            const { error: upErr } = await supabase.storage
+              .from(signed.bucket)
+              .uploadToSignedUrl(signed.path, signed.token, file, {
+                contentType: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+              });
+
+            if (upErr) {
+              throw new Error(upErr.message || 'Direct storage upload failed');
+            }
+
+            setFormData((prev) => ({ ...prev, image_url: signed.publicUrl }));
+            return;
+          }
+        }
+      }
+
+      // 2. Fallback server upload (works for files <= 4MB or local storage dev)
+      if (file.size > 4 * 1024 * 1024) {
+        throw new Error('Large video upload requires Supabase direct upload configuration.');
+      }
+
       const body = new FormData();
       body.append('folder', 'banners');
       body.append('file', file);
@@ -253,13 +308,13 @@ export default function AdminBannersPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-neutral-800">
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight text-white uppercase">Hero Banners (16:9)</h1>
+              <h1 className="text-xl font-bold tracking-tight text-white uppercase">Hero Banners (16:9 Photo &amp; Video)</h1>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-neutral-800 text-neutral-300">
-                Supabase: image/banners/
+                16:9 • Image &amp; MP4/WebM
               </span>
             </div>
             <p className="text-xs text-neutral-400 mt-1">
-              Upload and manage wide 16:9 ratio promotional banners displayed on the homepage hero section.
+              Upload and manage wide 16:9 ratio promotional photos and auto-playing videos displayed on the homepage hero slider.
             </p>
           </div>
 
@@ -434,16 +489,36 @@ export default function AdminBannersPage() {
                 {/* 16:9 Aspect Ratio Preview Container */}
                 <div className="w-full aspect-[16/9] relative bg-neutral-950 overflow-hidden group">
                   {banner.image_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={banner.image_url}
-                      alt={banner.title}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    />
+                    isVideoUrl(banner.image_url) ? (
+                      <video
+                        src={banner.image_url}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={banner.image_url}
+                        alt={banner.title}
+                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+                    )
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center bg-neutral-950 text-neutral-600">
                       <ImageIcon className="w-10 h-10 mb-2 stroke-1" />
-                      <span className="text-xs uppercase font-mono tracking-widest">No 16:9 Image Uploaded</span>
+                      <span className="text-xs uppercase font-mono tracking-widest">No 16:9 Media Uploaded</span>
+                    </div>
+                  )}
+
+                  {/* Media type badge */}
+                  {isVideoUrl(banner.image_url) && (
+                    <div className="absolute top-3 left-3 z-10 flex items-center gap-1 px-2 py-0.5 rounded bg-black/75 border border-white/20 text-white text-[10px] font-bold uppercase tracking-wider backdrop-blur-xs">
+                      <Video className="w-3 h-3" />
+                      <span>16:9 Video</span>
                     </div>
                   )}
 
@@ -538,16 +613,28 @@ export default function AdminBannersPage() {
 
                   <div className="w-full aspect-[16/9] bg-neutral-950 rounded-xl overflow-hidden border border-neutral-800 relative flex items-center justify-center">
                     {formData.image_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={formData.image_url}
-                        alt="Preview 16:9"
-                        className="w-full h-full object-contain sm:object-cover"
-                      />
+                      isVideoUrl(formData.image_url) ? (
+                        <video
+                          src={formData.image_url}
+                          controls
+                          autoPlay
+                          muted
+                          loop
+                          playsInline
+                          className="w-full h-full object-contain bg-black"
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={formData.image_url}
+                          alt="Preview 16:9"
+                          className="w-full h-full object-contain sm:object-cover"
+                        />
+                      )
                     ) : (
                       <div className="flex flex-col items-center justify-center text-neutral-600 gap-1">
                         <ImageIcon className="w-8 h-8 stroke-1" />
-                        <span className="text-[11px] font-mono uppercase tracking-wider">No Image Selected</span>
+                        <span className="text-[11px] font-mono uppercase tracking-wider">No Photo or Video Selected</span>
                       </div>
                     )}
                   </div>
@@ -556,13 +643,13 @@ export default function AdminBannersPage() {
                 {/* File Upload from PC to Supabase */}
                 <div className="space-y-2">
                   <label className="block text-neutral-300 font-semibold">
-                    Upload 16:9 Photo from PC *
+                    Upload 16:9 Photo or Video from PC *
                   </label>
 
                   <label className="border-2 border-dashed border-neutral-700 hover:border-neutral-400 rounded-xl p-5 flex flex-col items-center justify-center cursor-pointer transition-colors bg-neutral-950/60 hover:bg-neutral-950 group">
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
                       onChange={handleBannerUpload}
                       disabled={uploadingImage}
                       className="hidden"
@@ -570,7 +657,7 @@ export default function AdminBannersPage() {
                     {uploadingImage ? (
                       <div className="flex items-center gap-2 text-neutral-300 py-2">
                         <Loader2 className="w-5 h-5 animate-spin" />
-                        <span className="text-xs font-medium">Uploading 16:9 banner to Supabase storage...</span>
+                        <span className="text-xs font-medium">Uploading 16:9 media to Supabase storage...</span>
                       </div>
                     ) : (
                       <div className="flex flex-col items-center gap-1.5 py-1 text-center">
@@ -578,10 +665,10 @@ export default function AdminBannersPage() {
                           <Upload className="w-5 h-5" />
                         </div>
                         <span className="text-xs font-semibold text-neutral-200">
-                          {formData.image_url ? 'Choose different 16:9 photo from PC' : 'Click to select 16:9 Banner Photo from PC'}
+                          {formData.image_url ? 'Choose different 16:9 photo or video from PC' : 'Click to select 16:9 Photo or Video from PC'}
                         </span>
                         <span className="text-[10px] text-neutral-400">
-                          Ideal resolution: 1920x1080 or 1600x900 (16:9 ratio). Uploaded directly to Supabase.
+                          Supports JPG, PNG, WebP, GIF, MP4, WebM, MOV (1920x1080 or 1280x720, 16:9 ratio). Max 50MB video.
                         </span>
                       </div>
                     )}
@@ -590,8 +677,8 @@ export default function AdminBannersPage() {
                   {/* Fallback Direct URL */}
                   <div>
                     <input
-                      type="url"
-                      placeholder="Or enter direct 16:9 image URL (https://...)"
+                      type="text"
+                      placeholder="Or enter direct 16:9 image or video URL (https://... .mp4, .webm, .jpg)"
                       value={formData.image_url || ''}
                       onChange={(e) => setFormData({ ...formData, image_url: e.target.value })}
                       className="w-full p-2.5 bg-neutral-950 border border-neutral-800 rounded-lg text-white font-mono text-[11px] placeholder-neutral-600 focus:border-neutral-500"

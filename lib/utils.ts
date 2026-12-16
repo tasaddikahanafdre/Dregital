@@ -154,3 +154,15 @@ export function getProductPrimaryImage(product?: any): string {
 
   return '/placeholder.svg';
 }
+
+/**
+ * Checks whether a banner/media URL points to a video file (.mp4, .webm, .mov, .m4v, .ogv, .ogg).
+ */
+export function isVideoUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim().toLowerCase();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:video/')) return true;
+  const pathWithoutQuery = trimmed.split(/[?#]/)[0];
+  return /\.(mp4|webm|mov|m4v|ogv|ogg)$/.test(pathWithoutQuery);
+}

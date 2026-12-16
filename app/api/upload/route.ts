@@ -13,7 +13,14 @@ const supabase = createClient(supabaseUrl, supabaseKey, {
   }
 });
 
-const BUCKET_NAME = 'image';
+const IMAGE_BUCKET_NAME = 'image';
+const MEDIA_BUCKET_NAME = 'images';
+
+function isVideoUpload(file: File): boolean {
+  const type = (file.type || '').toLowerCase();
+  if (type.startsWith('video/')) return true;
+  return /\.(mp4|webm|mov|m4v|ogv|ogg)$/i.test(file.name || '');
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -40,26 +47,31 @@ export async function POST(request: NextRequest) {
     for (const file of files) {
       if (!file || typeof file === 'string') continue;
 
+      const isVideo = isVideoUpload(file);
+      const bucketName = isVideo ? MEDIA_BUCKET_NAME : IMAGE_BUCKET_NAME;
+      const defaultExt = isVideo ? '.mp4' : '.jpg';
+      const defaultContentType = isVideo ? 'video/mp4' : 'image/jpeg';
+
       const bytes = await file.arrayBuffer();
       const buffer = Buffer.from(bytes);
-      const ext = path.extname(file.name) || '.jpg';
+      const ext = path.extname(file.name) || defaultExt;
       const cleanBase = path.basename(file.name, ext).replace(/[^\w-]/g, '_').slice(0, 30);
       const fileName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${cleanBase}${ext}`;
       const storagePath = `${folder}/${fileName}`;
 
       let publicUrl = '';
 
-      // Upload to Supabase Storage 'image' bucket
+      // Upload to Supabase Storage ('image' bucket for photos, 'images' bucket for video/general media)
       try {
-        const { data, error } = await supabase.storage.from(BUCKET_NAME).upload(storagePath, buffer, {
-          contentType: file.type || 'image/jpeg',
+        const { data, error } = await supabase.storage.from(bucketName).upload(storagePath, buffer, {
+          contentType: file.type || defaultContentType,
           upsert: true,
         });
 
         if (error) {
           console.error('Supabase upload error for', file.name, error);
         } else if (data) {
-          const { data: pubData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(storagePath);
+          const { data: pubData } = supabase.storage.from(bucketName).getPublicUrl(storagePath);
           publicUrl = pubData.publicUrl;
         }
       } catch (sbErr) {
