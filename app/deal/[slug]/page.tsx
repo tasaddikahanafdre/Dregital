@@ -479,12 +479,13 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                         {isAdded ? (
                           <>
                             <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                            <span className="truncate">Added to Bag!</span>
+                            <span>Added to Bag!</span>
                           </>
                         ) : (
                           <>
                             <ShoppingBag className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                            <span className="truncate">Add at Deal Price</span>
+                            <span className="sm:hidden">Add to Bag</span>
+                            <span className="hidden sm:inline">Add at Deal Price</span>
                           </>
                         )}
                       </button>
