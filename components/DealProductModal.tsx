@@ -162,7 +162,7 @@ export default function DealProductModal({
     const matchedVariant = product.variants?.find((v) => v.variant_value === firstVal) || null;
     addToCart(product, quantity, matchedVariant, selectedOptions, buildDealInfo());
     setJustAdded(true);
-    setTimeout(() => setJustAdded(false), 1800);
+    onClose();
   };
 
   const handleBuyNow = () => {
