@@ -60,22 +60,22 @@ export default async function HomePage() {
               subBannerTarget ? (
                 <Link
                   href={subBannerTarget}
-                  className="block w-full aspect-[6.5/1] sm:aspect-[8/1] rounded-lg sm:rounded-2xl overflow-hidden border border-neutral-200 bg-[#09090b] shadow-xs hover:opacity-95 transition-opacity"
+                  className="block w-full aspect-[8/1] rounded-lg sm:rounded-2xl overflow-hidden bg-white hover:opacity-95 transition-opacity"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={subBannerUrl}
                     alt={subBannerAlt}
-                    className="w-full h-full object-contain sm:object-cover object-center"
+                    className="w-full h-full object-contain object-center"
                   />
                 </Link>
               ) : (
-                <div className="w-full aspect-[6.5/1] sm:aspect-[8/1] rounded-lg sm:rounded-2xl overflow-hidden border border-neutral-200 bg-[#09090b] shadow-xs">
+                <div className="w-full aspect-[8/1] rounded-lg sm:rounded-2xl overflow-hidden bg-white">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={subBannerUrl}
                     alt={subBannerAlt}
-                    className="w-full h-full object-contain sm:object-cover object-center"
+                    className="w-full h-full object-contain object-center"
                   />
                 </div>
               )
