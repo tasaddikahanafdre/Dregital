@@ -17,6 +17,7 @@ import {
 import { useCart } from '@/lib/CartContext';
 import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
 import { DealPage, Product } from '@/lib/types';
+import DealProductModal, { DealModalItem } from '@/components/DealProductModal';
 
 interface ResolvedDealProduct {
   product_id: string;
@@ -64,6 +65,7 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
+  const [selectedDealItem, setSelectedDealItem] = useState<DealModalItem | null>(null);
 
   // Countdown timer state
   const [timeLeft, setTimeLeft] = useState<{ days: number; hours: number; minutes: number; seconds: number } | null>(null);
@@ -380,8 +382,13 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                     key={dp.product_id}
                     className="bg-white border border-neutral-200 rounded-2xl overflow-hidden shadow-xs hover:shadow-md hover:border-black transition-all flex flex-col justify-between group"
                   >
-                    {/* Top Image + Badges */}
-                    <div className="relative aspect-square bg-neutral-100 overflow-hidden flex items-center justify-center">
+                    {/* Top Image + Badges (Tap/Click to open product details) */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDealItem(dp)}
+                      aria-label={`View details for ${product.name}`}
+                      className="relative aspect-square w-full bg-neutral-100 overflow-hidden flex items-center justify-center cursor-pointer touch-manipulation active:opacity-90 text-left"
+                    >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={imageUrl}
@@ -393,7 +400,7 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                       />
 
                       {/* Deal Badge */}
-                      <div className="absolute top-2.5 left-2.5">
+                      <div className="absolute top-2.5 left-2.5 pointer-events-none">
                         <span
                           className={`px-2.5 py-1 text-white text-[10px] sm:text-xs font-black uppercase tracking-wider rounded-md shadow-md ${
                             hasDiscount ? 'bg-red-600' : 'bg-black'
@@ -405,13 +412,13 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
 
                       {/* Stock pill */}
                       {product.stock_quantity <= 0 && (
-                        <div className="absolute top-2.5 right-2.5">
+                        <div className="absolute top-2.5 right-2.5 pointer-events-none">
                           <span className="px-2 py-0.5 bg-black/80 text-white text-[10px] font-bold rounded">
                             Sold Out
                           </span>
                         </div>
                       )}
-                    </div>
+                    </button>
 
                     {/* Body Info */}
                     <div className="p-3.5 sm:p-4 flex flex-col justify-between flex-1 space-y-3">
@@ -419,12 +426,18 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                         <span className="text-[10px] uppercase font-bold text-neutral-400 block tracking-wider truncate">
                           {product.category?.name || 'Curated Deal'}
                         </span>
-                        <h3
-                          className="text-xs sm:text-sm font-bold text-neutral-900 line-clamp-2 leading-snug group-hover:text-black transition-colors"
-                          title={product.name}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDealItem(dp)}
+                          className="text-left w-full cursor-pointer touch-manipulation"
                         >
-                          {product.name}
-                        </h3>
+                          <h3
+                            className="text-xs sm:text-sm font-bold text-neutral-900 line-clamp-2 leading-snug group-hover:text-black hover:underline transition-colors"
+                            title={product.name}
+                          >
+                            {product.name}
+                          </h3>
+                        </button>
                       </div>
 
                       {/* Price Block: Deal Price + Strikethrough Original Price */}
@@ -455,7 +468,7 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                         type="button"
                         onClick={() => handleAddDealItem(dp)}
                         disabled={product.stock_quantity <= 0}
-                        className={`w-full py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer ${
+                        className={`w-full py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer touch-manipulation active:scale-[0.98] ${
                           isAdded
                             ? 'bg-emerald-600 text-white'
                             : product.stock_quantity <= 0
@@ -497,6 +510,15 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
           </>
         )}
       </div>
+
+      {/* Interactive Product Detail Modal on Tap / Click */}
+      <DealProductModal
+        dealItem={selectedDealItem}
+        dealId={deal.id}
+        dealSlug={deal.slug}
+        dealTitle={deal.title}
+        onClose={() => setSelectedDealItem(null)}
+      />
     </div>
   );
 }
