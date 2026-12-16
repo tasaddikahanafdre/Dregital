@@ -1216,7 +1216,7 @@ export const db = {
     } else if (typeof keyOrObj === 'object') {
       store.settings = { ...store.settings, ...keyOrObj };
     }
-    await saveDataAsync(store);
+    await saveDataAsync(store, { productsUnchanged: true });
     return store.settings;
   },
 

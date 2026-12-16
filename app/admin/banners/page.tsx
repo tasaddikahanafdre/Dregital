@@ -29,6 +29,17 @@ export default function AdminBannersPage() {
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
 
+  // Sub-Banner (GIF / Long Strip) state
+  const [subBanner, setSubBanner] = useState({
+    enabled: true,
+    image_url: '/banners/mega-sale-sub-banner.gif',
+    target_url: '/deal/dregital-mega-sale',
+    alt_text: 'Dregital Mega Sale',
+  });
+  const [uploadingSubBanner, setUploadingSubBanner] = useState(false);
+  const [savingSubBanner, setSavingSubBanner] = useState(false);
+  const [subBannerSavedMsg, setSubBannerSavedMsg] = useState('');
+
   const [formData, setFormData] = useState<Partial<Banner>>({
     title: '',
     subtitle: '',
@@ -42,15 +53,72 @@ export default function AdminBannersPage() {
   const loadBanners = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/banners?includeInactive=true');
+      const [res, settingsRes] = await Promise.all([
+        fetch('/api/banners?includeInactive=true'),
+        fetch('/api/settings'),
+      ]);
       const data = await res.json();
       if (Array.isArray(data)) {
         setBanners(data);
+      }
+      if (settingsRes.ok) {
+        const sData = await settingsRes.json();
+        if (sData?.home_sub_banner) {
+          setSubBanner({
+            enabled: sData.home_sub_banner.enabled !== false,
+            image_url: sData.home_sub_banner.image_url || '',
+            target_url: sData.home_sub_banner.target_url ?? '',
+            alt_text: sData.home_sub_banner.alt_text || 'Dregital Sub-Banner',
+          });
+        }
       }
     } catch {
       alert('Failed to load banners');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSubBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingSubBanner(true);
+    setSubBannerSavedMsg('');
+    try {
+      const body = new FormData();
+      body.append('folder', 'sub-banners');
+      body.append('file', file);
+      const res = await fetch('/api/upload', { method: 'POST', body });
+      const data = await res.json();
+      if (data.url) {
+        setSubBanner((prev) => ({ ...prev, image_url: data.url }));
+      } else {
+        alert('Upload failed: ' + (data.error || 'Unknown error'));
+      }
+    } catch (err: any) {
+      alert('Upload error: ' + err.message);
+    } finally {
+      setUploadingSubBanner(false);
+    }
+  };
+
+  const handleSaveSubBanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSubBanner(true);
+    setSubBannerSavedMsg('');
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'home_sub_banner', value: subBanner }),
+      });
+      if (!res.ok) throw new Error('Failed to save sub-banner');
+      setSubBannerSavedMsg('Sub-banner saved and live on homepage!');
+      setTimeout(() => setSubBannerSavedMsg(''), 3000);
+    } catch (err: any) {
+      alert(err?.message || 'Error saving sub-banner');
+    } finally {
+      setSavingSubBanner(false);
     }
   };
 
@@ -203,6 +271,135 @@ export default function AdminBannersPage() {
             <span>Add New Banner</span>
           </button>
         </div>
+
+        {/* Sub-Banner (GIF / Long Horizontal Strip below Hero Banner & above CATEGORY) */}
+        <section className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-neutral-800">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold uppercase tracking-tight text-white">
+                  Homepage Sub-Banner (GIF / Long Strip)
+                </h2>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-neutral-800 text-neutral-300">
+                  8:1 Wide • Supports GIF
+                </span>
+              </div>
+              <p className="text-xs text-neutral-400 mt-0.5">
+                Slim wide strip shown right below the Hero Banner and right above the CATEGORY heading.
+              </p>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-neutral-200 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={subBanner.enabled}
+                onChange={(e) => setSubBanner((prev) => ({ ...prev, enabled: e.target.checked }))}
+                className="rounded bg-neutral-950 border-neutral-700"
+              />
+              <span>Show Slot on Homepage</span>
+            </label>
+          </div>
+
+          <form onSubmit={handleSaveSubBanner} className="space-y-4 text-xs">
+            {/* Live 8:1 Wide Preview */}
+            <div className="w-full aspect-[5/1] sm:aspect-[8/1] bg-neutral-950 border border-neutral-800 rounded-xl overflow-hidden flex items-center justify-center relative">
+              {subBanner.image_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={subBanner.image_url}
+                  alt={subBanner.alt_text || 'Sub-banner preview'}
+                  className="w-full h-full object-cover object-center"
+                />
+              ) : (
+                <div className="text-neutral-500 font-mono text-[11px] uppercase tracking-widest">
+                  No Sub-Banner GIF / Image Uploaded Yet (Recommended: 1200×150 px)
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1.5">
+                  Upload GIF / Image from PC
+                </label>
+                <label className="w-full px-3.5 py-2.5 bg-neutral-950 border border-dashed border-neutral-700 hover:border-neutral-400 rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors text-neutral-200">
+                  <input
+                    type="file"
+                    accept="image/gif,image/webp,image/png,image/jpeg,image/*"
+                    onChange={handleSubBannerUpload}
+                    disabled={uploadingSubBanner}
+                    className="hidden"
+                  />
+                  {uploadingSubBanner ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Uploading GIF...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-4 h-4" />
+                      <span>{subBanner.image_url ? 'Change GIF / Image' : 'Upload GIF / Image'}</span>
+                    </>
+                  )}
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1.5">
+                  Or Paste GIF / Image URL
+                </label>
+                <input
+                  type="text"
+                  placeholder="https://.../promo.gif"
+                  value={subBanner.image_url}
+                  onChange={(e) => setSubBanner((prev) => ({ ...prev, image_url: e.target.value }))}
+                  className="w-full p-2.5 bg-neutral-950 border border-neutral-800 rounded-lg text-white font-mono text-[11px] placeholder-neutral-600 focus:border-neutral-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1.5">
+                  Click Link URL (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="/deal/dregital-mega-sale"
+                  value={subBanner.target_url}
+                  onChange={(e) => setSubBanner((prev) => ({ ...prev, target_url: e.target.value }))}
+                  className="w-full p-2.5 bg-neutral-950 border border-neutral-800 rounded-lg text-white font-mono text-[11px] placeholder-neutral-600 focus:border-neutral-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-3">
+                {subBanner.image_url && (
+                  <button
+                    type="button"
+                    onClick={() => setSubBanner((prev) => ({ ...prev, image_url: '' }))}
+                    className="text-neutral-400 hover:text-red-400 underline text-xs"
+                  >
+                    Clear GIF
+                  </button>
+                )}
+                {subBannerSavedMsg && (
+                  <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    {subBannerSavedMsg}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSubBanner}
+                className="px-5 py-2 bg-white text-black font-bold uppercase rounded-lg hover:bg-neutral-200 flex items-center gap-2 disabled:opacity-50"
+              >
+                {savingSubBanner && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Save Sub-Banner</span>
+              </button>
+            </div>
+          </form>
+        </section>
 
         {/* Banners List */}
         {loading ? (

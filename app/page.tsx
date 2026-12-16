@@ -13,11 +13,24 @@ export const metadata: Metadata = {
 export const revalidate = 0; // Dynamic data for instant admin updates
 
 export default async function HomePage() {
-  const [categories, featuredProducts, banners] = await Promise.all([
+  const [categories, featuredProducts, banners, settings] = await Promise.all([
     db.getCategories(false),
     db.getFeaturedProducts(),
-    db.getBanners(false)
+    db.getBanners(false),
+    db.getSettings(),
   ]);
+
+  const rawSub = settings?.home_sub_banner;
+  const subBannerEnabled = rawSub ? rawSub.enabled !== false : true;
+  const subBannerUrl = rawSub
+    ? (typeof rawSub.image_url === 'string' ? rawSub.image_url.trim() : '')
+    : '/banners/mega-sale-sub-banner.gif';
+  const subBannerTarget = rawSub
+    ? (typeof rawSub.target_url === 'string' ? rawSub.target_url.trim() : '')
+    : '/deal/dregital-mega-sale';
+  const subBannerAlt = typeof rawSub?.alt_text === 'string' && rawSub.alt_text.trim()
+    ? rawSub.alt_text.trim()
+    : 'Dregital Mega Sale — Wholesale Prices & Free Dhaka Delivery on 3+ Deal Items';
 
   const products = featuredProducts.slice(0, 9).map(p => ({
     ...p,
@@ -39,6 +52,45 @@ export default async function HomePage() {
         <section className="w-full">
           <HeroSlider banners={banners} />
         </section>
+
+        {/* 3.5. SUB-BANNER SLOT: Small, wide strip below Hero Banner and above CATEGORY heading (supports animated GIFs) */}
+        {subBannerEnabled && (
+          <section className="w-full -mt-3 sm:-mt-8">
+            {subBannerUrl ? (
+              subBannerTarget ? (
+                <Link
+                  href={subBannerTarget}
+                  className="block w-full aspect-[6.5/1] sm:aspect-[8/1] rounded-lg sm:rounded-2xl overflow-hidden border border-neutral-200 bg-[#09090b] shadow-xs hover:opacity-95 transition-opacity"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={subBannerUrl}
+                    alt={subBannerAlt}
+                    className="w-full h-full object-contain sm:object-cover object-center"
+                  />
+                </Link>
+              ) : (
+                <div className="w-full aspect-[6.5/1] sm:aspect-[8/1] rounded-lg sm:rounded-2xl overflow-hidden border border-neutral-200 bg-[#09090b] shadow-xs">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={subBannerUrl}
+                    alt={subBannerAlt}
+                    className="w-full h-full object-contain sm:object-cover object-center"
+                  />
+                </div>
+              )
+            ) : (
+              <div
+                aria-label="Sub-banner slot"
+                className="w-full aspect-[6.5/1] sm:aspect-[8/1] rounded-lg sm:rounded-2xl border border-dashed border-neutral-200 bg-neutral-50/70 flex items-center justify-center px-4 text-center"
+              >
+                <span className="text-[10px] sm:text-xs text-neutral-400 font-medium uppercase tracking-widest">
+                  Sub-Banner Space
+                </span>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* 4. CATEGORY SECTION: Centered heading "CATEGORY", followed by smooth continuous horizontal category carousel */}
         <section className="w-full">
