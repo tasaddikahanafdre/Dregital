@@ -370,7 +370,7 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
               {products.map((dp) => {
                 const product = dp.product;
                 const isAdded = addedIds[dp.product_id];
@@ -421,7 +421,7 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                     </button>
 
                     {/* Body Info */}
-                    <div className="p-3.5 sm:p-4 flex flex-col justify-between flex-1 space-y-3">
+                    <div className="p-3 sm:p-4 flex flex-col justify-between flex-1 space-y-2.5 sm:space-y-3">
                       <div className="space-y-1">
                         <span className="text-[10px] uppercase font-bold text-neutral-400 block tracking-wider truncate">
                           {product.category?.name || 'Curated Deal'}
@@ -468,7 +468,7 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                         type="button"
                         onClick={() => handleAddDealItem(dp)}
                         disabled={product.stock_quantity <= 0}
-                        className={`w-full py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer touch-manipulation active:scale-[0.98] ${
+                        className={`w-full py-2 sm:py-2.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-normal sm:tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all shadow-xs cursor-pointer touch-manipulation active:scale-[0.98] ${
                           isAdded
                             ? 'bg-emerald-600 text-white'
                             : product.stock_quantity <= 0
@@ -478,13 +478,13 @@ export default function StorefrontDealPage({ params }: { params: Promise<{ slug:
                       >
                         {isAdded ? (
                           <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Added to Bag!</span>
+                            <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                            <span className="truncate">Added to Bag!</span>
                           </>
                         ) : (
                           <>
-                            <ShoppingBag className="w-3.5 h-3.5" />
-                            <span>Add at Deal Price</span>
+                            <ShoppingBag className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                            <span className="truncate">Add at Deal Price</span>
                           </>
                         )}
                       </button>
