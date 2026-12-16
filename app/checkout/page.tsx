@@ -42,6 +42,7 @@ export default function CheckoutPage() {
     discount_amount: number;
     discount_type: string;
     discount_value: number;
+    excluded_count?: number;
   } | null>(null);
 
   const [loading, setLoading] = useState(false);
@@ -57,10 +58,22 @@ export default function CheckoutPage() {
     }
   }, [district]);
 
+  // Check coupon eligibility: only normal-priced (non-sale, non-deal) items qualify
+  const isItemOnSaleOrDeal = (item: typeof cart[number]) =>
+    Boolean(item.deal_info) ||
+    Boolean(item.product.original_price && Number(item.product.original_price) > item.product.price);
+  const normalItemsCount = cart.reduce((sum, item) => sum + (isItemOnSaleOrDeal(item) ? 0 : item.quantity), 0);
+  const saleOrDealItemsCount = cart.reduce((sum, item) => sum + (isItemOnSaleOrDeal(item) ? item.quantity : 0), 0);
+
   // Handle Apply Coupon
   const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!couponInput.trim()) return;
+    if (normalItemsCount === 0) {
+      setCouponError('Coupon codes only apply to regular-priced products and cannot be used on sale or deal items.');
+      setAppliedCoupon(null);
+      return;
+    }
     setCouponLoading(true);
     setCouponError('');
 
@@ -84,7 +97,8 @@ export default function CheckoutPage() {
           code: data.code,
           discount_amount: data.discount_amount,
           discount_type: data.discount_type,
-          discount_value: data.discount_value
+          discount_value: data.discount_value,
+          excluded_count: data.excluded_count || 0
         });
         setCouponInput('');
         setCouponError('');
@@ -106,7 +120,7 @@ export default function CheckoutPage() {
   const isFreeDhakaByDeals = isDhaka && dealItemsCount >= 3;
   const isFreeDhakaShipping = isDhaka && (cartSubtotal >= 3000 || isFreeDhakaByDeals);
   const deliveryCharge = isFreeDhakaShipping ? 0 : (isDhaka ? 60 : 120);
-  const discountTotal = appliedCoupon ? appliedCoupon.discount_amount : 0;
+  const discountTotal = appliedCoupon && normalItemsCount > 0 ? appliedCoupon.discount_amount : 0;
   const finalTotal = Math.max(0, cartSubtotal - discountTotal) + deliveryCharge;
 
   if (cart.length === 0) {
@@ -158,7 +172,7 @@ export default function CheckoutPage() {
         subtotal: cartSubtotal,
         discount_amount: discountTotal,
         total_amount: finalTotal,
-        coupon_code: appliedCoupon ? appliedCoupon.code : null,
+        coupon_code: appliedCoupon && normalItemsCount > 0 ? appliedCoupon.code : null,
         items: cart.map(item => {
           const unitPrice = item.deal_info?.deal_price ?? item.product.price;
           const optionsText = item.selected_options && Object.keys(item.selected_options).length > 0
@@ -444,8 +458,13 @@ export default function CheckoutPage() {
 
             {/* Coupon Code Section */}
             <div className="border-t border-neutral-200 pt-3">
-              {appliedCoupon ? (
-                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between text-xs">
+              {normalItemsCount === 0 ? (
+                <div className="bg-neutral-100 border border-neutral-200 rounded-xl p-3 text-[11px] text-neutral-600">
+                  <strong className="text-neutral-800 block mb-0.5">Promo / Coupon Code Unavailable</strong>
+                  Coupons apply only to regular-priced products and cannot be used on sale or deal items.
+                </div>
+              ) : appliedCoupon ? (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between text-xs gap-2">
                   <div>
                     <div className="flex items-center gap-1.5 font-bold text-emerald-900">
                       <span>Coupon: {appliedCoupon.code}</span>
@@ -456,11 +475,16 @@ export default function CheckoutPage() {
                     <p className="text-[11px] text-emerald-700 mt-0.5">
                       Discount applied: {formatPrice(appliedCoupon.discount_amount)}
                     </p>
+                    {saleOrDealItemsCount > 0 && (
+                      <p className="text-[10px] text-emerald-800/80 mt-0.5">
+                        Applied to normal products only (sale &amp; deal items excluded).
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={handleRemoveCoupon}
-                    className="text-xs font-semibold text-red-600 hover:text-red-800 underline"
+                    className="text-xs font-semibold text-red-600 hover:text-red-800 underline shrink-0"
                   >
                     Remove
                   </button>
@@ -484,6 +508,11 @@ export default function CheckoutPage() {
                       {couponLoading ? '...' : 'Apply'}
                     </button>
                   </div>
+                  {saleOrDealItemsCount > 0 && (
+                    <p className="text-[10px] text-neutral-500">
+                      Note: Coupons apply only to regular-priced items (sale &amp; deal items excluded).
+                    </p>
+                  )}
                   {couponError && (
                     <p className="text-[11px] text-red-600 font-medium">{couponError}</p>
                   )}

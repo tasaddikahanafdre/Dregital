@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { BANGLADESH_DISTRICTS } from '@/lib/bangladeshDistricts';
+import { evaluateCouponForCart } from '@/lib/couponValidation';
 
 export async function GET(request: NextRequest) {
   try {
@@ -36,7 +37,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Please enter a valid mobile number (e.g. 01712345678)' }, { status: 400 });
     }
 
-    // Server-side verification of product prices, active deals, and Dhaka 3+ deal delivery rule
+    // Server-side verification of product prices, active deals, coupon eligibility, and Dhaka 3+ deal delivery rule
     const [allProductsRes, activeDeals] = await Promise.all([
       db.getProducts({ includeInactive: true }),
       db.getDealPages(false),
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
 
     let verifiedSubtotal = 0;
     let verifiedDealQty = 0;
+    const couponCheckItems: any[] = [];
 
     const verifiedItems = body.items.map((rawItem: any) => {
       const qty = Math.max(1, Number(rawItem.quantity) || 1);
@@ -58,6 +60,7 @@ export async function POST(request: NextRequest) {
       if (!prod) {
         const fallbackPrice = Math.max(0, Number(rawItem.product_price) || 0);
         verifiedSubtotal += fallbackPrice * qty;
+        couponCheckItems.push({ ...rawItem, quantity: qty, product_price: fallbackPrice });
         return {
           ...rawItem,
           quantity: qty,
@@ -67,12 +70,14 @@ export async function POST(request: NextRequest) {
       }
 
       let unitPrice = prod.price;
+      let verifiedDealId: string | null = null;
       const dealId = rawItem.deal_id;
       const deal = dealId ? validDealMap.get(dealId) : undefined;
       if (deal) {
         const dp = (deal.products || []).find(p => p.product_id === prod.id);
         if (dp) {
           verifiedDealQty += qty;
+          verifiedDealId = deal.id;
           if (dp.discount_type === 'percentage') {
             const savings = Math.round((prod.price * dp.discount_value) / 100);
             unitPrice = Math.max(1, prod.price - savings);
@@ -86,6 +91,17 @@ export async function POST(request: NextRequest) {
       const lineSubtotal = unitPrice * qty;
       verifiedSubtotal += lineSubtotal;
 
+      couponCheckItems.push({
+        product_id: prod.id,
+        category_id: prod.category_id,
+        quantity: qty,
+        product_price: unitPrice,
+        deal_id: verifiedDealId || rawItem.deal_id || null,
+        deal_slug: rawItem.deal_slug || null,
+        variant_details: rawItem.variant_details || null,
+        product: prod,
+      });
+
       return {
         product_id: prod.id,
         product_name: prod.name,
@@ -98,17 +114,35 @@ export async function POST(request: NextRequest) {
       };
     });
 
+    // Server-side coupon re-validation: coupons apply ONLY to normal (non-sale, non-deal) items
+    let verifiedDiscountAmount = 0;
+    let verifiedCouponCode: string | null = null;
+    if (body.coupon_code && typeof body.coupon_code === 'string' && body.coupon_code.trim()) {
+      const coupon = await db.getCouponByCode(body.coupon_code.trim());
+      const couponEval = evaluateCouponForCart({
+        coupon,
+        items: couponCheckItems,
+        productMap,
+        fallbackSubtotal: verifiedSubtotal,
+      });
+      if (!couponEval.valid) {
+        return NextResponse.json({ error: couponEval.message }, { status: 400 });
+      }
+      verifiedDiscountAmount = couponEval.discountAmount;
+      verifiedCouponCode = coupon?.code || body.coupon_code.trim();
+    }
+
     const distMeta = BANGLADESH_DISTRICTS.find(
       d => d.name.toLowerCase() === String(body.district || '').trim().toLowerCase()
     );
     const isDhaka = distMeta ? distMeta.isDhaka : String(body.district || '').trim().toLowerCase() === 'dhaka';
     const isFreeDhaka = isDhaka && (verifiedSubtotal >= 3000 || verifiedDealQty >= 3);
     const verifiedDeliveryCharge = isFreeDhaka ? 0 : (isDhaka ? 60 : 120);
-    const discountAmount = Math.max(0, Number(body.discount_amount) || 0);
-    const verifiedTotal = Math.max(0, verifiedSubtotal - discountAmount) + verifiedDeliveryCharge;
+    const verifiedTotal = Math.max(0, verifiedSubtotal - verifiedDiscountAmount) + verifiedDeliveryCharge;
 
     const order = await db.createOrder({
       ...body,
+      coupon_code: verifiedCouponCode,
       shipping_address: body.delivery_address || body.shipping_address || '',
       shipping_district: body.district || body.shipping_district || 'Dhaka',
       shipping_city: body.area || body.shipping_city || body.district || 'Dhaka',
@@ -116,7 +150,7 @@ export async function POST(request: NextRequest) {
       items: verifiedItems,
       subtotal: verifiedSubtotal,
       delivery_charge: verifiedDeliveryCharge,
-      discount_amount: discountAmount,
+      discount_amount: verifiedDiscountAmount,
       total_amount: verifiedTotal,
     });
     return NextResponse.json(order, { status: 201 });
