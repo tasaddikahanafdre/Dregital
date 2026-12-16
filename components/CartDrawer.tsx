@@ -17,7 +17,9 @@ export default function CartDrawer() {
     cartSubtotal,
     freeShippingThreshold,
     freeShippingProgress,
-    amountUntilFreeShipping
+    amountUntilFreeShipping,
+    dealItemsCount,
+    dealsUntilFreeDhakaDelivery
   } = useCart();
 
   if (!isCartOpen) return null;
@@ -54,25 +56,57 @@ export default function CartDrawer() {
 
         {/* Free Delivery Progress Indicator */}
         <div className="bg-neutral-50 px-3.5 py-2.5 sm:px-5 sm:py-3 border-b border-neutral-200 shrink-0">
-          <div className="text-[11px] sm:text-xs font-medium mb-1.5 flex items-center justify-between gap-1">
-            {amountUntilFreeShipping > 0 ? (
-              <span className="text-neutral-700 truncate">
-                Add <strong className="text-black">{formatPrice(amountUntilFreeShipping)}</strong> more for <strong>FREE Delivery</strong>
-              </span>
-            ) : (
-              <span className="text-emerald-700 font-bold flex items-center gap-1 truncate">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 inline" />
-                <span>FREE Delivery Unlocked!</span>
-              </span>
-            )}
-            <span className="text-neutral-500 text-[10px] sm:text-xs font-bold shrink-0">{freeShippingProgress}%</span>
-          </div>
-          <div className="w-full bg-neutral-200 h-1.5 rounded-full overflow-hidden">
-            <div 
-              className="bg-black h-full rounded-full transition-all duration-300"
-              style={{ width: `${freeShippingProgress}%` }}
-            />
-          </div>
+          {dealItemsCount >= 3 ? (
+            <>
+              <div className="text-[11px] sm:text-xs font-medium mb-1.5 flex items-center justify-between gap-1">
+                <span className="text-emerald-700 font-bold flex items-center gap-1 truncate">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 inline" />
+                  <span>FREE Dhaka Delivery Unlocked (3+ Deal Items)!</span>
+                </span>
+                <span className="text-emerald-700 text-[10px] sm:text-xs font-bold shrink-0">100%</span>
+              </div>
+              <div className="w-full bg-neutral-200 h-1.5 rounded-full overflow-hidden">
+                <div className="bg-emerald-600 h-full rounded-full transition-all duration-300 w-full" />
+              </div>
+            </>
+          ) : dealItemsCount > 0 ? (
+            <>
+              <div className="text-[11px] sm:text-xs font-medium mb-1.5 flex items-center justify-between gap-1">
+                <span className="text-neutral-700 truncate">
+                  Add <strong className="text-black">{dealsUntilFreeDhakaDelivery} more deal item{dealsUntilFreeDhakaDelivery > 1 ? 's' : ''}</strong> for <strong>FREE Dhaka Delivery</strong>
+                </span>
+                <span className="text-neutral-500 text-[10px] sm:text-xs font-bold shrink-0">{dealItemsCount}/3</span>
+              </div>
+              <div className="w-full bg-neutral-200 h-1.5 rounded-full overflow-hidden">
+                <div
+                  className="bg-black h-full rounded-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.round((dealItemsCount / 3) * 100))}%` }}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-[11px] sm:text-xs font-medium mb-1.5 flex items-center justify-between gap-1">
+                {amountUntilFreeShipping > 0 ? (
+                  <span className="text-neutral-700 truncate">
+                    Add <strong className="text-black">{formatPrice(amountUntilFreeShipping)}</strong> more for <strong>FREE Delivery</strong>
+                  </span>
+                ) : (
+                  <span className="text-emerald-700 font-bold flex items-center gap-1 truncate">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 inline" />
+                    <span>FREE Delivery Unlocked!</span>
+                  </span>
+                )}
+                <span className="text-neutral-500 text-[10px] sm:text-xs font-bold shrink-0">{freeShippingProgress}%</span>
+              </div>
+              <div className="w-full bg-neutral-200 h-1.5 rounded-full overflow-hidden">
+                <div
+                  className="bg-black h-full rounded-full transition-all duration-300"
+                  style={{ width: `${freeShippingProgress}%` }}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* Cart Items List */}
@@ -95,7 +129,9 @@ export default function CartDrawer() {
               </button>
             </div>
           ) : (
-            cart.map((item) => (
+            cart.map((item) => {
+              const unitPrice = item.deal_info?.deal_price ?? item.product.price;
+              return (
               <div key={item.id} className="py-3 sm:py-4 first:pt-0 last:pb-0 flex items-start gap-3 sm:gap-4">
                 {/* Product Thumbnail */}
                 <div className="w-16 h-16 sm:w-20 sm:h-20 bg-neutral-100 rounded-lg border border-neutral-200 overflow-hidden shrink-0 relative">
@@ -131,7 +167,12 @@ export default function CartDrawer() {
                     </div>
 
                     <div className="flex items-center gap-2 mt-0.5 text-[10px] sm:text-[11px] text-neutral-500 flex-wrap">
-                      <span>{formatPrice(item.product.price)} each</span>
+                      <span>{formatPrice(unitPrice)} each</span>
+                      {item.deal_info && (
+                        <span className="text-[9px] font-bold text-red-600 bg-red-50 border border-red-200 rounded px-1.5 py-0.2">
+                          {item.deal_info.discount_text || 'Deal Price'}
+                        </span>
+                      )}
                       {item.variant && (
                         <>
                           <span>•</span>
@@ -176,13 +217,14 @@ export default function CartDrawer() {
 
                     <div className="text-right">
                       <p className="text-xs sm:text-sm font-black text-black">
-                        {formatPrice(item.product.price * item.quantity)}
+                        {formatPrice(unitPrice * item.quantity)}
                       </p>
                     </div>
                   </div>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
 

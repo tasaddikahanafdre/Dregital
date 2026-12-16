@@ -9,7 +9,17 @@ export async function GET(
 ) {
   try {
     const { slug } = await params;
-    const isPreview = new URL(request.url).searchParams.get('preview') === 'true';
+    const { searchParams } = new URL(request.url);
+    const isPreview = searchParams.get('preview') === 'true';
+    const returnAll = searchParams.get('all') === 'true';
+    const limitParam = searchParams.get('limit');
+    const offsetParam = searchParams.get('offset');
+    const searchQ = (searchParams.get('search') || '').trim().toLowerCase();
+    const categorySlug = (searchParams.get('category') || '').trim().toLowerCase();
+
+    const limit = limitParam ? Math.max(1, Math.min(200, Number(limitParam) || 35)) : 35;
+    const offset = offsetParam ? Math.max(0, Number(offsetParam) || 0) : 0;
+
     const deal = await db.getDealPageBySlug(slug);
 
     if (!deal) {
@@ -33,7 +43,40 @@ export async function GET(
     const allProductsResult = await db.getProducts({ includeInactive: true });
     const productMap = new Map(allProductsResult.products.map(p => [p.id, p]));
 
-    const resolvedProducts = (deal.products || []).map(dp => {
+    const dealCategoryMap = new Map<string, { id: string; name: string; slug: string }>();
+    const allDealItems = deal.products || [];
+
+    const filteredDealEntries = allDealItems.filter(dp => {
+      const product = productMap.get(dp.product_id);
+      if (!product) return false;
+
+      if (product.category?.id && !dealCategoryMap.has(product.category.id)) {
+        dealCategoryMap.set(product.category.id, {
+          id: product.category.id,
+          name: product.category.name,
+          slug: product.category.slug,
+        });
+      }
+
+      if (categorySlug && product.category?.slug?.toLowerCase() !== categorySlug) {
+        return false;
+      }
+
+      if (searchQ) {
+        const hay = `${product.name} ${product.sku || ''} ${product.category?.name || ''}`.toLowerCase();
+        if (!searchQ.split(/\s+/).every(tok => hay.includes(tok))) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+
+    const slicedEntries = returnAll
+      ? filteredDealEntries
+      : filteredDealEntries.slice(offset, offset + limit);
+
+    const resolvedProducts = slicedEntries.map(dp => {
       const product = productMap.get(dp.product_id);
       if (!product) return null;
 
@@ -47,7 +90,7 @@ export async function GET(
         dealPrice = Math.max(1, originalPrice - savings);
         discountPercent = dp.discount_value;
       } else {
-        savings = dp.discount_value;
+        savings = Math.max(0, dp.discount_value || 0);
         dealPrice = Math.max(1, originalPrice - savings);
         discountPercent = originalPrice > 0 ? Math.round((savings / originalPrice) * 100) : 0;
       }
@@ -82,14 +125,24 @@ export async function GET(
         original_price: originalPrice,
         savings,
         discount_percent: discountPercent,
-        discount_badge: dp.discount_type === 'percentage' 
-          ? `${dp.discount_value}% OFF` 
-          : `SAVE ৳${savings.toLocaleString()}`
+        discount_badge:
+          savings <= 0
+            ? 'MEGA DEAL'
+            : dp.discount_type === 'percentage'
+              ? `${dp.discount_value}% OFF`
+              : `SAVE ৳${savings.toLocaleString()}`
       };
     }).filter(Boolean);
 
+    const { products: _rawDealProducts, ...dealMeta } = deal;
+
     return NextResponse.json({
-      ...deal,
+      ...dealMeta,
+      products: returnAll ? deal.products : undefined,
+      total_deal_products: allDealItems.length,
+      total_products: filteredDealEntries.length,
+      has_more: !returnAll && offset + slicedEntries.length < filteredDealEntries.length,
+      categories: Array.from(dealCategoryMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
       resolved_products: resolvedProducts
     });
   } catch (error: any) {

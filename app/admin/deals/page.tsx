@@ -56,6 +56,15 @@ export default function AdminDealsPage() {
 
   // Product Picker state inside builder
   const [productSearch, setProductSearch] = useState('');
+  const [selectedDisplayLimit, setSelectedDisplayLimit] = useState(50);
+
+  const catalogProductMap = React.useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of catalogProducts) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [catalogProducts]);
 
   const fetchData = async () => {
     try {
@@ -128,6 +137,7 @@ export default function AdminDealsPage() {
     setEndDate(deal.end_date ? deal.end_date.substring(0, 10) : '');
     setIsActive(deal.is_active);
     setDealProducts(deal.products || []);
+    setSelectedDisplayLimit(50);
     setErrorMsg('');
     setIsBuilderOpen(true);
   };
@@ -715,8 +725,8 @@ export default function AdminDealsPage() {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {dealProducts.map((dp, index) => {
-                        const product = catalogProducts.find(p => p.id === dp.product_id);
+                      {dealProducts.slice(0, selectedDisplayLimit).map((dp, index) => {
+                        const product = catalogProductMap.get(dp.product_id);
                         const regPrice = product ? product.price : 1000;
                         
                         let dealPrice = regPrice;
@@ -821,6 +831,17 @@ export default function AdminDealsPage() {
                           </div>
                         );
                       })}
+                      {dealProducts.length > selectedDisplayLimit && (
+                        <div className="flex justify-center pt-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDisplayLimit((prev) => prev + 50)}
+                            className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold rounded-lg transition-colors"
+                          >
+                            Show 50 More ({dealProducts.length - selectedDisplayLimit} remaining)
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

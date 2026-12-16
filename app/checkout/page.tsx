@@ -20,7 +20,7 @@ import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { cart, cartSubtotal, clearCart } = useCart();
+  const { cart, cartSubtotal, clearCart, dealItemsCount } = useCart();
 
   // Form Fields
   const [fullName, setFullName] = useState('');
@@ -101,9 +101,10 @@ export default function CheckoutPage() {
     setCouponError('');
   };
 
-  // Calculate delivery charge & totals
+  // Calculate delivery charge & totals (3+ deal products = Free Delivery inside Dhaka)
   const isDhaka = selectedDistrictData.isDhaka;
-  const isFreeDhakaShipping = isDhaka && cartSubtotal >= 3000;
+  const isFreeDhakaByDeals = isDhaka && dealItemsCount >= 3;
+  const isFreeDhakaShipping = isDhaka && (cartSubtotal >= 3000 || isFreeDhakaByDeals);
   const deliveryCharge = isFreeDhakaShipping ? 0 : (isDhaka ? 60 : 120);
   const discountTotal = appliedCoupon ? appliedCoupon.discount_amount : 0;
   const finalTotal = Math.max(0, cartSubtotal - discountTotal) + deliveryCharge;
@@ -174,7 +175,9 @@ export default function CheckoutPage() {
             subtotal: unitPrice * item.quantity,
             product_sku: item.product.sku,
             variant_details: combinedDetails || null,
-            image_url: item.product.image_url
+            image_url: item.product.image_url,
+            deal_id: item.deal_info?.deal_id || null,
+            deal_slug: item.deal_info?.deal_slug || null
           };
         })
       };
@@ -503,9 +506,20 @@ export default function CheckoutPage() {
               <div className="flex justify-between">
                 <span>Delivery Charge ({district})</span>
                 <span className="font-semibold text-black">
-                  {isFreeDhakaShipping ? <span className="text-emerald-700 font-bold">FREE</span> : formatPrice(deliveryCharge)}
+                  {isFreeDhakaByDeals ? (
+                    <span className="text-emerald-700 font-bold">FREE (3+ Deal Items)</span>
+                  ) : isFreeDhakaShipping ? (
+                    <span className="text-emerald-700 font-bold">FREE</span>
+                  ) : (
+                    formatPrice(deliveryCharge)
+                  )}
                 </span>
               </div>
+              {isDhaka && dealItemsCount > 0 && dealItemsCount < 3 && !isFreeDhakaShipping && (
+                <p className="text-[11px] text-emerald-700 font-medium bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                  Add {3 - dealItemsCount} more deal product{3 - dealItemsCount > 1 ? 's' : ''} to get <strong>FREE Delivery in Dhaka</strong>!
+                </p>
+              )}
             </div>
 
             <div className="border-t border-neutral-200 pt-3 flex justify-between items-baseline">

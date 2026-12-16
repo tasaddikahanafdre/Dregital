@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { BANGLADESH_DISTRICTS } from '@/lib/bangladeshDistricts';
 
 export async function GET(request: NextRequest) {
   try {
@@ -35,7 +36,89 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Please enter a valid mobile number (e.g. 01712345678)' }, { status: 400 });
     }
 
-    const order = await db.createOrder(body);
+    // Server-side verification of product prices, active deals, and Dhaka 3+ deal delivery rule
+    const [allProductsRes, activeDeals] = await Promise.all([
+      db.getProducts({ includeInactive: true }),
+      db.getDealPages(false),
+    ]);
+    const productMap = new Map(allProductsRes.products.map(p => [p.id, p]));
+    const now = new Date();
+    const validDealMap = new Map(
+      activeDeals
+        .filter(d => (!d.start_date || new Date(d.start_date) <= now) && (!d.end_date || new Date(d.end_date) >= now))
+        .map(d => [d.id, d])
+    );
+
+    let verifiedSubtotal = 0;
+    let verifiedDealQty = 0;
+
+    const verifiedItems = body.items.map((rawItem: any) => {
+      const qty = Math.max(1, Number(rawItem.quantity) || 1);
+      const prod = productMap.get(rawItem.product_id);
+      if (!prod) {
+        const fallbackPrice = Math.max(0, Number(rawItem.product_price) || 0);
+        verifiedSubtotal += fallbackPrice * qty;
+        return {
+          ...rawItem,
+          quantity: qty,
+          product_price: fallbackPrice,
+          subtotal: fallbackPrice * qty,
+        };
+      }
+
+      let unitPrice = prod.price;
+      const dealId = rawItem.deal_id;
+      const deal = dealId ? validDealMap.get(dealId) : undefined;
+      if (deal) {
+        const dp = (deal.products || []).find(p => p.product_id === prod.id);
+        if (dp) {
+          verifiedDealQty += qty;
+          if (dp.discount_type === 'percentage') {
+            const savings = Math.round((prod.price * dp.discount_value) / 100);
+            unitPrice = Math.max(1, prod.price - savings);
+          } else {
+            const savings = Math.max(0, dp.discount_value || 0);
+            unitPrice = Math.max(1, prod.price - savings);
+          }
+        }
+      }
+
+      const lineSubtotal = unitPrice * qty;
+      verifiedSubtotal += lineSubtotal;
+
+      return {
+        product_id: prod.id,
+        product_name: prod.name,
+        product_price: unitPrice,
+        quantity: qty,
+        subtotal: lineSubtotal,
+        product_sku: prod.sku,
+        variant_details: rawItem.variant_details || null,
+        image_url: prod.image_url,
+      };
+    });
+
+    const distMeta = BANGLADESH_DISTRICTS.find(
+      d => d.name.toLowerCase() === String(body.district || '').trim().toLowerCase()
+    );
+    const isDhaka = distMeta ? distMeta.isDhaka : String(body.district || '').trim().toLowerCase() === 'dhaka';
+    const isFreeDhaka = isDhaka && (verifiedSubtotal >= 3000 || verifiedDealQty >= 3);
+    const verifiedDeliveryCharge = isFreeDhaka ? 0 : (isDhaka ? 60 : 120);
+    const discountAmount = Math.max(0, Number(body.discount_amount) || 0);
+    const verifiedTotal = Math.max(0, verifiedSubtotal - discountAmount) + verifiedDeliveryCharge;
+
+    const order = await db.createOrder({
+      ...body,
+      shipping_address: body.delivery_address || body.shipping_address || '',
+      shipping_district: body.district || body.shipping_district || 'Dhaka',
+      shipping_city: body.area || body.shipping_city || body.district || 'Dhaka',
+      customer_notes: body.notes || body.customer_notes || null,
+      items: verifiedItems,
+      subtotal: verifiedSubtotal,
+      delivery_charge: verifiedDeliveryCharge,
+      discount_amount: discountAmount,
+      total_amount: verifiedTotal,
+    });
     return NextResponse.json(order, { status: 201 });
   } catch (error: any) {
     console.error('Order creation error:', error);

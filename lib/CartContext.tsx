@@ -38,6 +38,8 @@ interface CartContextType {
   freeShippingThreshold: number;
   freeShippingProgress: number; // 0 to 100%
   amountUntilFreeShipping: number;
+  dealItemsCount: number;
+  dealsUntilFreeDhakaDelivery: number;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -121,6 +123,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, 0);
   const freeShippingProgress = Math.min(100, Math.round((cartSubtotal / freeShippingThreshold) * 100));
   const amountUntilFreeShipping = Math.max(0, freeShippingThreshold - cartSubtotal);
+  const dealItemsCount = cart.reduce((total, item) => total + (item.deal_info ? item.quantity : 0), 0);
+  const dealsUntilFreeDhakaDelivery = Math.max(0, 3 - dealItemsCount);
 
   return (
     <CartContext.Provider
@@ -137,6 +141,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         freeShippingThreshold,
         freeShippingProgress,
         amountUntilFreeShipping,
+        dealItemsCount,
+        dealsUntilFreeDhakaDelivery,
       }}
     >
       {children}
