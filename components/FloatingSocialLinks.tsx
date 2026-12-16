@@ -125,6 +125,24 @@ export default function FloatingSocialLinks() {
         </svg>
       </a>
 
+      {/* Messenger */}
+      <a
+        href="https://m.me/dregital"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Messenger"
+        aria-label="Chat with Dregital on Messenger"
+        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/90 backdrop-blur-xs border border-neutral-200 shadow-xs flex items-center justify-center text-neutral-500 hover:text-[#0084FF] hover:border-neutral-300 hover:scale-105 transition-all duration-150"
+      >
+        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" aria-hidden="true">
+          <path
+            fillRule="evenodd"
+            clipRule="evenodd"
+            d="M12 2C6.477 2 2 6.145 2 11.259c0 2.913 1.454 5.512 3.726 7.21V22l3.405-1.869c.909.252 1.871.388 2.869.388 5.523 0 10-4.145 10-9.259C22 6.145 17.523 2 12 2zm1.002 12.469-2.548-2.717-4.97 2.717 5.467-5.803 2.611 2.717 4.907-2.717-5.467 5.803z"
+          />
+        </svg>
+      </a>
+
       {/* WhatsApp */}
       <a
         href="https://wa.me/8801880644806"
