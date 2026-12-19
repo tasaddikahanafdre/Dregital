@@ -43,7 +43,7 @@ export function stemWord(word: string): string {
 const SYNONYM_GROUPS: string[][] = [
   ['earbud', 'earbuds', 'earphone', 'earphones', 'airpod', 'airpods', 'tws', 'headset'],
   ['headphone', 'headphones', 'headset', 'earcup', 'neckband'],
-  ['watch', 'smartwatch', 'wristwatch', 'ghori', 'band'],
+  ['watch', 'watches', 'smartwatch', 'wristwatch', 'ghori'],
   ['charger', 'adapter', 'powerbank', 'cable', 'fastcharger'],
   ['lamp', 'light', 'led', 'nightlight', 'bulb', 'bati', 'torch', 'flashlight'],
   ['flask', 'bottle', 'thermos', 'tumbler', 'mug', 'cup'],

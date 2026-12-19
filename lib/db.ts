@@ -774,7 +774,7 @@ export const db = {
     const limit = options.limit || enrichedList.length;
     const paginated = enrichedList.slice(offset, offset + limit);
 
-    return { products: paginated, total };
+    return { products: paginated, total, didYouMean };
   },
 
   async getProductBySlug(slugOrId: string): Promise<Product | null> {
