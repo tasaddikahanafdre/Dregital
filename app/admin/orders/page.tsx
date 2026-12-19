@@ -90,14 +90,14 @@ export default function AdminOrdersPage() {
     const rows = orders.map(o => [
       o.order_number,
       o.created_at || '',
-      `"${o.customer_name}"`,
-      `"${o.customer_phone}"`,
-      `"${o.district}"`,
-      `"${o.delivery_address.replace(/"/g, '""')}"`,
+      `"${(o.customer_name || '').replace(/"/g, '""')}"`,
+      `"${(o.customer_phone || '').replace(/"/g, '""')}"`,
+      `"${(o.district || o.shipping_district || '').replace(/"/g, '""')}"`,
+      `"${(o.delivery_address || o.shipping_address || '').replace(/"/g, '""')}"`,
       o.payment_method,
       o.payment_status,
       o.order_status,
-      o.total
+      o.total ?? o.total_amount ?? 0
     ]);
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
@@ -203,8 +203,8 @@ export default function AdminOrdersPage() {
                     </td>
 
                     <td className="py-3.5 px-4 text-neutral-300">
-                      <span>{o.district}</span>
-                      <span className="block text-[10px] text-neutral-500">{o.area}</span>
+                      <span>{o.district || o.shipping_district || 'Dhaka'}</span>
+                      <span className="block text-[10px] text-neutral-500">{o.area || o.shipping_city || ''}</span>
                     </td>
 
                     <td className="py-3.5 px-4">
@@ -213,7 +213,7 @@ export default function AdminOrdersPage() {
                     </td>
 
                     <td className="py-3.5 px-4 font-bold text-white">
-                      {formatPrice(o.total)}
+                      {formatPrice(o.total ?? o.total_amount ?? 0)}
                     </td>
 
                     <td className="py-3.5 px-4">
@@ -316,10 +316,21 @@ export default function AdminOrdersPage() {
                 </div>
                 <div>
                   <h4 className="font-bold text-neutral-400 uppercase tracking-wider mb-1.5">Delivery Address</h4>
-                  <p className="text-neutral-300">{selectedOrder.delivery_address}</p>
-                  <p className="text-white font-semibold mt-0.5">{selectedOrder.area}, {selectedOrder.district}</p>
-                  {selectedOrder.notes && (
-                    <p className="text-neutral-400 italic mt-1.5">Note: &quot;{selectedOrder.notes}&quot;</p>
+                  <p className="text-neutral-300">
+                    {selectedOrder.delivery_address || selectedOrder.shipping_address || 'Address not provided'}
+                  </p>
+                  <p className="text-white font-semibold mt-0.5">
+                    {[
+                      selectedOrder.area || selectedOrder.shipping_city,
+                      selectedOrder.district || selectedOrder.shipping_district,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </p>
+                  {(selectedOrder.notes || selectedOrder.customer_notes) && (
+                    <p className="text-neutral-400 italic mt-1.5">
+                      Note: &quot;{selectedOrder.notes || selectedOrder.customer_notes}&quot;
+                    </p>
                   )}
                 </div>
               </div>
@@ -356,7 +367,7 @@ export default function AdminOrdersPage() {
                 </div>
                 <div className="flex justify-between text-sm font-black text-white pt-2 border-t border-neutral-800">
                   <span>Grand Total</span>
-                  <span>{formatPrice(selectedOrder.total)}</span>
+                  <span>{formatPrice(selectedOrder.total ?? selectedOrder.total_amount ?? 0)}</span>
                 </div>
               </div>
 

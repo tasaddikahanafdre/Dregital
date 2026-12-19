@@ -1090,7 +1090,7 @@ export default function AdminDashboardPage() {
                           <p className="text-[10px] text-neutral-500">{order.customer_phone}</p>
                         </td>
                         <td className="py-3 px-3 text-neutral-400 text-[11px]">
-                          {order.district || 'Dhaka'}
+                          {order.district || order.shipping_district || 'Dhaka'}
                         </td>
                         <td className="py-3 px-3">
                           <span className="text-neutral-300 block">{order.payment_method}</span>
@@ -1268,7 +1268,15 @@ export default function AdminDashboardPage() {
               <div className="p-3 bg-neutral-950 rounded-xl border border-neutral-800 text-xs space-y-1">
                 <span className="text-neutral-500 uppercase text-[10px] font-bold block mb-1">Customer & Delivery</span>
                 <p className="text-white font-semibold">{inspectOrder.customer_name} ({inspectOrder.customer_phone})</p>
-                <p className="text-neutral-400">{inspectOrder.delivery_address}, {inspectOrder.district}</p>
+                <p className="text-neutral-400">
+                  {[
+                    inspectOrder.delivery_address || inspectOrder.shipping_address,
+                    inspectOrder.area || inspectOrder.shipping_city,
+                    inspectOrder.district || inspectOrder.shipping_district,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                </p>
                 <p className="text-neutral-500 pt-1">Payment Method: <span className="text-neutral-300">{inspectOrder.payment_method}</span> ({inspectOrder.payment_status})</p>
               </div>
 

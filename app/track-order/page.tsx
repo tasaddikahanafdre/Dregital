@@ -215,8 +215,10 @@ function TrackOrderContent() {
               <h3 className="font-bold text-neutral-400 uppercase tracking-wider mb-2">Delivery Information</h3>
               <p className="font-semibold text-neutral-900">{order.customer_name}</p>
               <p className="text-neutral-600">{order.customer_phone}</p>
-              <p className="text-neutral-600 mt-1">{order.delivery_address}</p>
-              <p className="text-neutral-800 font-medium">{order.area}, {order.district}</p>
+              <p className="text-neutral-600 mt-1">{order.delivery_address || order.shipping_address}</p>
+              <p className="text-neutral-800 font-medium">
+                {[order.area || order.shipping_city, order.district || order.shipping_district].filter(Boolean).join(', ')}
+              </p>
             </div>
 
             <div>
@@ -225,7 +227,7 @@ function TrackOrderContent() {
               <p className="text-neutral-600">Payment Status: <strong className="text-black">{order.payment_status}</strong></p>
               <p className="text-neutral-600 mt-2">Subtotal: {formatPrice(order.subtotal)}</p>
               <p className="text-neutral-600">Delivery: {formatPrice(order.delivery_charge)}</p>
-              <p className="text-sm font-black text-black mt-1">Total: {formatPrice(order.total)}</p>
+              <p className="text-sm font-black text-black mt-1">Total: {formatPrice(order.total ?? order.total_amount ?? 0)}</p>
             </div>
           </div>
 

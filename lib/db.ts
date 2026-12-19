@@ -591,6 +591,31 @@ async function saveDataAsync(
   }
 }
 
+function normalizeOrder(order: any): Order {
+  const deliveryAddress = order.delivery_address || order.shipping_address || '';
+  const area = order.area || order.shipping_city || '';
+  const district = order.district || order.shipping_district || '';
+  const notes = order.notes ?? order.customer_notes ?? null;
+  const discount = Number(order.discount ?? order.discount_amount ?? 0);
+  const total = Number(order.total ?? order.total_amount ?? 0);
+
+  return {
+    ...order,
+    delivery_address: deliveryAddress,
+    shipping_address: order.shipping_address || deliveryAddress,
+    area,
+    shipping_city: order.shipping_city || area,
+    district,
+    shipping_district: order.shipping_district || district,
+    notes,
+    customer_notes: order.customer_notes ?? notes,
+    discount,
+    discount_amount: Number(order.discount_amount ?? discount),
+    total,
+    total_amount: Number(order.total_amount ?? total),
+  };
+}
+
 export const db = {
   // PRODUCTS
   async getProducts(options: {
@@ -1064,7 +1089,7 @@ export const db = {
   // ORDERS
   async getOrders(options: { search?: string; status?: string } = {}): Promise<Order[]> {
     const store = await loadDataAsync();
-    let list = store.orders || [];
+    let list = (store.orders || []).map(normalizeOrder);
     if (options.status) {
       list = list.filter(o => o.order_status.toLowerCase() === options.status?.toLowerCase());
     }
@@ -1081,21 +1106,24 @@ export const db = {
 
   async getOrderById(id: string): Promise<Order | null> {
     const store = await loadDataAsync();
-    return store.orders.find(o => o.id === id || o.order_number === id) || null;
+    const found = store.orders.find(o => o.id === id || o.order_number === id);
+    return found ? normalizeOrder(found) : null;
   },
 
   async getOrderByIdOrNumber(idOrNumber: string): Promise<Order | null> {
     const store = await loadDataAsync();
-    return store.orders.find(o => o.id === idOrNumber || o.order_number === idOrNumber) || null;
+    const found = store.orders.find(o => o.id === idOrNumber || o.order_number === idOrNumber);
+    return found ? normalizeOrder(found) : null;
   },
 
   async trackOrder(orderNumber: string, phone: string): Promise<Order | null> {
     const store = await loadDataAsync();
     const cleanPhone = phone.trim().replace(/\D/g, '').slice(-10);
-    return store.orders.find(o => 
+    const found = store.orders.find(o => 
       o.order_number.toLowerCase() === orderNumber.toLowerCase().trim() &&
       o.customer_phone.replace(/\D/g, '').slice(-10) === cleanPhone
-    ) || null;
+    );
+    return found ? normalizeOrder(found) : null;
   },
 
   async createOrder(orderData: Partial<Order>): Promise<Order> {
@@ -1104,29 +1132,42 @@ export const db = {
     const count = store.orders.length + 1001;
     const orderNumber = `DRG-${new Date().getFullYear()}-${count}`;
 
-    const newOrder: Order = {
+    const shippingAddress = orderData.delivery_address || orderData.shipping_address || '';
+    const shippingCity = orderData.area || orderData.shipping_city || 'Dhaka';
+    const shippingDistrict = orderData.district || orderData.shipping_district || 'Dhaka';
+    const customerNotes = orderData.notes ?? orderData.customer_notes ?? null;
+    const discountAmount = Number(orderData.discount_amount ?? orderData.discount ?? 0) || 0;
+    const totalAmount = Number(orderData.total_amount ?? orderData.total ?? 0) || 0;
+
+    const newOrder: Order = normalizeOrder({
       id,
       order_number: orderNumber,
       customer_id: orderData.customer_id || null,
       customer_name: orderData.customer_name || 'Guest Customer',
       customer_phone: orderData.customer_phone || '',
       customer_email: orderData.customer_email || null,
-      shipping_address: orderData.shipping_address || '',
-      shipping_city: orderData.shipping_city || 'Dhaka',
-      shipping_district: orderData.shipping_district || 'Dhaka',
+      shipping_address: shippingAddress,
+      delivery_address: shippingAddress,
+      shipping_city: shippingCity,
+      area: shippingCity,
+      shipping_district: shippingDistrict,
+      district: shippingDistrict,
       order_status: 'Pending',
       payment_method: orderData.payment_method || 'Cash on Delivery',
       payment_status: 'Pending',
       subtotal: Number(orderData.subtotal) || 0,
       delivery_charge: Number(orderData.delivery_charge) || 0,
-      discount_amount: Number(orderData.discount_amount) || 0,
-      total_amount: Number(orderData.total_amount) || 0,
-      customer_notes: orderData.customer_notes || null,
+      discount_amount: discountAmount,
+      discount: discountAmount,
+      total_amount: totalAmount,
+      total: totalAmount,
+      customer_notes: customerNotes,
+      notes: customerNotes,
       admin_notes: null,
       items: orderData.items || [],
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
-    };
+    });
 
     // Decrement stock for ordered items
     if (Array.isArray(newOrder.items)) {
@@ -1169,7 +1210,7 @@ export const db = {
     store.orders[index].updated_at = new Date().toISOString();
 
     await saveDataAsync(store);
-    return store.orders[index];
+    return normalizeOrder(store.orders[index]);
   },
 
   // PAGES
