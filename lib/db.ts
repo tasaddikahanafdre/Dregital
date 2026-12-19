@@ -17,6 +17,13 @@ import {
   SEOMetadata
 } from './types';
 import { getCategoryIconUrl, matchCategoryIcon } from './categoryIcons';
+import {
+  normalizeSearchStr,
+  stemWord,
+  scoreSearchCandidate,
+  buildFuzzyTokenMap,
+  SearchableFields,
+} from './search';
 
 // Local persistence file path
 const DATA_FILE = path.join(process.cwd(), 'data', 'store_data.json');
@@ -302,19 +309,10 @@ let lastSyncedProductsRef: Product[] | null = null;
 let lastSyncedChunkCount = 0;
 let inFlightLoadPromise: Promise<InitialData> | null = null;
 
-interface SearchIndexEntry {
-  skuLower: string;
-  modelLower: string;
-  nameLower: string;
-  nameNorm: string;
-  nameCompact: string;
-  nameWords: Set<string>;
-  coreNorm: string;
-  coreCompact: string;
-  fullNorm: string;
-}
+type SearchIndexEntry = SearchableFields;
 let cachedSearchIndexStoreRef: InitialData | null = null;
 let cachedSearchIndexMap: Map<string, SearchIndexEntry> = new Map();
+let cachedSearchVocabulary: Set<string> = new Set();
 let cachedProductLookupStoreRef: InitialData | null = null;
 let cachedProductBySlugMap: Map<string, Product> = new Map();
 let cachedProductByIdMap: Map<string, Product> = new Map();
@@ -345,16 +343,13 @@ function getProductLookupMaps(store: InitialData) {
   return { bySlug, byId, catById };
 }
 
-function normalizeSearchStr(s: string): string {
-  return s.toLowerCase().replace(/[-_.,/()&+:;'"!?]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function getSearchIndex(store: InitialData): Map<string, SearchIndexEntry> {
+function getSearchIndex(store: InitialData): { map: Map<string, SearchIndexEntry>; vocab: Set<string> } {
   if (cachedSearchIndexStoreRef === store && cachedSearchIndexMap.size > 0) {
-    return cachedSearchIndexMap;
+    return { map: cachedSearchIndexMap, vocab: cachedSearchVocabulary };
   }
   const catMap = new Map(store.categories.map(c => [c.id, c]));
   const map = new Map<string, SearchIndexEntry>();
+  const vocab = new Set<string>();
   for (const p of store.products) {
     const cat = p.category_id ? catMap.get(p.category_id) : undefined;
     const parentCat = cat?.parent_id ? catMap.get(cat.parent_id) : undefined;
@@ -370,6 +365,13 @@ function getSearchIndex(store: InitialData): Map<string, SearchIndexEntry> {
       `${p.name} ${cat?.name || ''} ${parentCat?.name || ''} ${variantStr} ${optionStr} ${p.sku || ''} ${p.model_number || ''}`
     );
     const fullNorm = normalizeSearchStr(`${coreNorm} ${p.short_description || ''} ${p.description || ''}`);
+    const coreWords = coreNorm.split(' ').filter(Boolean);
+    for (const w of coreWords) {
+      if (w.length >= 3) {
+        vocab.add(w);
+        vocab.add(stemWord(w));
+      }
+    }
     map.set(p.id, {
       skuLower: (p.sku || '').toLowerCase(),
       modelLower: (p.model_number || '').toLowerCase(),
@@ -384,7 +386,8 @@ function getSearchIndex(store: InitialData): Map<string, SearchIndexEntry> {
   }
   cachedSearchIndexStoreRef = store;
   cachedSearchIndexMap = map;
-  return map;
+  cachedSearchVocabulary = vocab;
+  return { map, vocab };
 }
 
 async function fetchStoreDatasetFromCloud(): Promise<{ dataset: InitialData; updatedAt: string | null } | null> {
@@ -623,6 +626,8 @@ export const db = {
     search?: string;
     featured?: boolean;
     bestseller?: boolean;
+    inStock?: boolean;
+    onSale?: boolean;
     minPrice?: number;
     maxPrice?: number;
     sortBy?: 'relevance' | 'newest' | 'price_asc' | 'price_desc' | 'popular';
@@ -630,7 +635,7 @@ export const db = {
     offset?: number;
     includeInactive?: boolean;
     excludeIds?: string[];
-  } = {}): Promise<{ products: Product[]; total: number }> {
+  } = {}): Promise<{ products: Product[]; total: number; didYouMean?: string | null }> {
     const store = await loadDataAsync();
     const catMap = new Map(store.categories.map(c => [c.id, c]));
     let list = [...store.products];
@@ -658,71 +663,81 @@ export const db = {
 
     if (options.featured) list = list.filter(p => p.is_featured);
     if (options.bestseller) list = list.filter(p => p.is_bestseller);
+    if (options.inStock) list = list.filter(p => p.stock_quantity > 0);
+    if (options.onSale) list = list.filter(p => Boolean(p.original_price && p.original_price > p.price));
     if (options.minPrice !== undefined) list = list.filter(p => p.price >= options.minPrice!);
     if (options.maxPrice !== undefined) list = list.filter(p => p.price <= options.maxPrice!);
 
     const searchScores = new Map<string, number>();
+    let didYouMean: string | null = null;
 
     if (options.search && options.search.trim()) {
-      const searchIdx = getSearchIndex(store);
+      const { map: searchIdx, vocab } = getSearchIndex(store);
       const rawQ = options.search.trim().toLowerCase();
       const normQ = normalizeSearchStr(options.search);
       const compactQ = normQ.replace(/\s+/g, '');
       const tokens = normQ.split(' ').filter(Boolean);
 
+      const { map: fuzzyMap, correctedQuery } = buildFuzzyTokenMap(tokens, vocab);
       const scored: { prod: Product; score: number }[] = [];
 
+      // Pass 1: Exact, stemmed, synonym, and compact matching
       for (const p of list) {
         const entry = searchIdx.get(p.id);
         if (!entry) continue;
-
-        let score = 0;
-
-        if (entry.skuLower === rawQ || entry.modelLower === rawQ) {
-          score += 1000;
-        } else if (entry.skuLower.includes(rawQ) || entry.modelLower.includes(rawQ)) {
-          score += 500;
-        }
-
-        if (entry.nameLower.includes(rawQ) || entry.nameNorm.includes(normQ)) {
-          score += 400;
-          if (entry.nameLower.startsWith(rawQ) || entry.nameNorm.startsWith(normQ)) {
-            score += 220;
-          }
-        } else if (compactQ.length >= 3 && entry.nameCompact.includes(compactQ)) {
-          score += 260;
-        }
-
-        if (tokens.length > 0) {
-          if (tokens.every(t => entry.nameNorm.includes(t))) {
-            score += 180;
-            for (const t of tokens) {
-              if (entry.nameWords.has(t)) score += 25;
-            }
-          } else if (tokens.every(t => entry.coreNorm.includes(t)) || (compactQ.length >= 3 && entry.coreCompact.includes(compactQ))) {
-            score += 100;
-          } else if (tokens.every(t => entry.fullNorm.includes(t))) {
-            score += 45;
-          }
-        }
-
+        const { score } = scoreSearchCandidate(
+          entry,
+          rawQ,
+          normQ,
+          compactQ,
+          tokens,
+          p.stock_quantity
+        );
         if (score > 0) {
-          if (p.stock_quantity > 0) score += 15;
           scored.push({ prod: p, score });
         }
       }
 
-      // If strict all-token search matched nothing for a multi-word query, relax to partial token matching on title/category
+      // Pass 2: Typo/fuzzy rescue when exact+synonym matches are sparse
+      if (scored.length === 0 && fuzzyMap.size > 0) {
+        for (const p of list) {
+          const entry = searchIdx.get(p.id);
+          if (!entry) continue;
+          const { score } = scoreSearchCandidate(
+            entry,
+            rawQ,
+            normQ,
+            compactQ,
+            tokens,
+            p.stock_quantity,
+            fuzzyMap
+          );
+          if (score > 0) {
+            scored.push({ prod: p, score });
+          }
+        }
+        if (scored.length > 0 && correctedQuery) {
+          didYouMean = correctedQuery;
+        }
+      }
+
+      // Pass 3: Partial multi-word fallback
       if (scored.length === 0 && tokens.length > 1) {
         const minHits = Math.max(1, Math.ceil(tokens.length / 2));
         for (const p of list) {
           const entry = searchIdx.get(p.id);
           if (!entry) continue;
-          const hits = tokens.filter(t => entry.coreNorm.includes(t)).length;
+          const hits = tokens.filter(t => {
+            const cw = fuzzyMap.get(t);
+            return entry.coreNorm.includes(t) || entry.coreNorm.includes(stemWord(t)) || (cw ? entry.coreNorm.includes(cw) : false);
+          }).length;
           if (hits >= minHits) {
             const score = hits * 30 + (p.stock_quantity > 0 ? 5 : 0);
             scored.push({ prod: p, score });
           }
+        }
+        if (scored.length > 0 && correctedQuery) {
+          didYouMean = correctedQuery;
         }
       }
 

@@ -18,16 +18,24 @@ export async function GET() {
         name: p.name,
         slug: p.slug,
         sku: p.sku || '',
+        model_number: p.model_number || '',
         price: p.price,
+        original_price: p.original_price || null,
         stock_quantity: p.stock_quantity,
         image_url: p.image_url || (p.images && p.images[0]?.image_url) || '',
         categoryName: cat?.name || '',
+        categorySlug: cat?.slug || '',
         parentCategoryName: parentCat?.name || '',
+        parentCategorySlug: parentCat?.slug || '',
       };
     });
 
+    const activeCategoryList = categories
+      .filter(c => c.is_active !== false)
+      .map(c => ({ id: c.id, name: c.name, slug: c.slug }));
+
     return NextResponse.json(
-      { items },
+      { items, categories: activeCategoryList },
       {
         headers: {
           'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=300',

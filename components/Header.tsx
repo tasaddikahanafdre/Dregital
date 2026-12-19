@@ -3,52 +3,101 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Search, ShoppingBag, X, Loader2, ArrowRight } from 'lucide-react';
+import { Search, ShoppingBag, X, Loader2, ArrowRight, History, Sparkles, Tag, Plus } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
 import { Product } from '@/lib/types';
 import { formatPrice, getProductPrimaryImage, handleProductImageError } from '@/lib/utils';
+import {
+  normalizeSearchStr,
+  stemWord,
+  scoreSearchCandidate,
+  buildFuzzyTokenMap,
+  SearchableFields,
+} from '@/lib/search';
 
-interface SearchIndexItem {
+interface SearchIndexItem extends SearchableFields {
   id: string;
   name: string;
   slug: string;
   sku: string;
+  model_number: string;
   price: number;
+  original_price?: number | null;
   stock_quantity: number;
   image_url: string;
   categoryName: string;
+  categorySlug: string;
   parentCategoryName: string;
-  _normName?: string;
-  _compactName?: string;
-  _normCore?: string;
-  _compactCore?: string;
+  parentCategorySlug: string;
 }
 
-let cachedClientSearchIndex: SearchIndexItem[] | null = null;
-let searchIndexInFlight: Promise<SearchIndexItem[]> | null = null;
-
-function normStr(s: string): string {
-  return s.toLowerCase().replace(/[-_.,/()&+:;'"!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+interface SearchCategoryItem {
+  id: string;
+  name: string;
+  slug: string;
 }
 
-async function ensureClientSearchIndex(): Promise<SearchIndexItem[]> {
-  if (cachedClientSearchIndex) return cachedClientSearchIndex;
+interface CachedSearchBundle {
+  items: SearchIndexItem[];
+  categories: SearchCategoryItem[];
+  vocab: Set<string>;
+}
+
+const RECENT_SEARCHES_KEY = 'dregital_recent_searches';
+const POPULAR_SEARCHES = [
+  'Smart Watch',
+  'Earbuds',
+  'LED Lamp',
+  'Travel Bag',
+  'Mini Fan',
+  'Power Bank',
+  'Vacuum Flask',
+];
+
+let cachedClientSearchBundle: CachedSearchBundle | null = null;
+let searchIndexInFlight: Promise<CachedSearchBundle> | null = null;
+
+async function ensureClientSearchIndex(): Promise<CachedSearchBundle> {
+  if (cachedClientSearchBundle) return cachedClientSearchBundle;
   if (searchIndexInFlight) return searchIndexInFlight;
 
   searchIndexInFlight = fetch('/api/products/search-index')
     .then(r => r.json())
     .then(data => {
-      const items: SearchIndexItem[] = Array.isArray(data?.items) ? data.items : [];
-      for (const it of items) {
-        it._normName = normStr(it.name);
-        it._compactName = it._normName.replace(/\s+/g, '');
-        it._normCore = normStr(`${it.name} ${it.categoryName} ${it.parentCategoryName} ${it.sku}`);
-        it._compactCore = it._normCore.replace(/\s+/g, '');
-      }
-      cachedClientSearchIndex = items;
-      return items;
+      const rawItems: any[] = Array.isArray(data?.items) ? data.items : [];
+      const categories: SearchCategoryItem[] = Array.isArray(data?.categories) ? data.categories : [];
+      const vocab = new Set<string>();
+
+      const items: SearchIndexItem[] = rawItems.map(it => {
+        const nameNorm = normalizeSearchStr(it.name || '');
+        const coreNorm = normalizeSearchStr(
+          `${it.name || ''} ${it.categoryName || ''} ${it.parentCategoryName || ''} ${it.sku || ''} ${it.model_number || ''}`
+        );
+        for (const w of coreNorm.split(' ').filter(Boolean)) {
+          if (w.length >= 3) {
+            vocab.add(w);
+            vocab.add(stemWord(w));
+          }
+        }
+        return {
+          ...it,
+          skuLower: (it.sku || '').toLowerCase(),
+          modelLower: (it.model_number || '').toLowerCase(),
+          nameLower: (it.name || '').toLowerCase(),
+          nameNorm,
+          nameCompact: nameNorm.replace(/\s+/g, ''),
+          nameWords: new Set(nameNorm.split(' ').filter(Boolean)),
+          coreNorm,
+          coreCompact: coreNorm.replace(/\s+/g, ''),
+          fullNorm: coreNorm,
+        };
+      });
+
+      const bundle = { items, categories, vocab };
+      cachedClientSearchBundle = bundle;
+      return bundle;
     })
-    .catch(() => [])
+    .catch(() => ({ items: [], categories: [], vocab: new Set<string>() }))
     .finally(() => {
       searchIndexInFlight = null;
     });
@@ -56,81 +105,150 @@ async function ensureClientSearchIndex(): Promise<SearchIndexItem[]> {
   return searchIndexInFlight;
 }
 
-function searchLocalIndex(items: SearchIndexItem[], query: string): { results: Product[]; total: number } {
+function searchLocalIndex(
+  bundle: CachedSearchBundle,
+  query: string
+): {
+  results: Product[];
+  total: number;
+  matchedCategories: SearchCategoryItem[];
+  didYouMean: string | null;
+} {
+  const { items, categories, vocab } = bundle;
   const rawQ = query.trim().toLowerCase();
-  const normQ = normStr(query);
+  const normQ = normalizeSearchStr(query);
   const compactQ = normQ.replace(/\s+/g, '');
   const tokens = normQ.split(' ').filter(Boolean);
+  const { map: fuzzyMap, correctedQuery } = buildFuzzyTokenMap(tokens, vocab);
+
+  // Match up to 3 relevant categories
+  const matchedCategories = categories
+    .filter(c => {
+      const cname = normalizeSearchStr(c.name);
+      return tokens.some(tok => {
+        const fuzzy = fuzzyMap.get(tok);
+        return cname.includes(tok) || cname.includes(stemWord(tok)) || (fuzzy ? cname.includes(fuzzy) : false);
+      });
+    })
+    .slice(0, 3);
 
   const scored: { item: SearchIndexItem; score: number }[] = [];
   for (const it of items) {
-    let score = 0;
-    const skuLower = it.sku.toLowerCase();
-    if (skuLower === rawQ) score += 1000;
-    else if (skuLower.includes(rawQ)) score += 500;
+    const { score } = scoreSearchCandidate(it, rawQ, normQ, compactQ, tokens, it.stock_quantity);
+    if (score > 0) scored.push({ item: it, score });
+  }
 
-    if (it._normName!.includes(normQ)) {
-      score += 400;
-      if (it._normName!.startsWith(normQ)) score += 220;
-    } else if (compactQ.length >= 3 && it._compactName!.includes(compactQ)) {
-      score += 260;
+  let didYouMean: string | null = null;
+
+  // Typo rescue pass
+  if (scored.length === 0 && fuzzyMap.size > 0) {
+    for (const it of items) {
+      const { score } = scoreSearchCandidate(it, rawQ, normQ, compactQ, tokens, it.stock_quantity, fuzzyMap);
+      if (score > 0) scored.push({ item: it, score });
     }
-
-    if (tokens.length > 0) {
-      if (tokens.every(t => it._normName!.includes(t))) {
-        score += 180;
-      } else if (tokens.every(t => it._normCore!.includes(t)) || (compactQ.length >= 3 && it._compactCore!.includes(compactQ))) {
-        score += 100;
-      }
-    }
-
-    if (score > 0) {
-      if (it.stock_quantity > 0) score += 15;
-      scored.push({ item: it, score });
+    if (scored.length > 0 && correctedQuery) {
+      didYouMean = correctedQuery;
     }
   }
 
+  // Multi-word partial fallback
   if (scored.length === 0 && tokens.length > 1) {
     const minHits = Math.max(1, Math.ceil(tokens.length / 2));
     for (const it of items) {
-      const hits = tokens.filter(t => it._normCore!.includes(t)).length;
+      const hits = tokens.filter(t => {
+        const fw = fuzzyMap.get(t);
+        return it.coreNorm.includes(t) || it.coreNorm.includes(stemWord(t)) || (fw ? it.coreNorm.includes(fw) : false);
+      }).length;
       if (hits >= minHits) {
         scored.push({ item: it, score: hits * 30 + (it.stock_quantity > 0 ? 5 : 0) });
       }
     }
+    if (scored.length > 0 && correctedQuery) {
+      didYouMean = correctedQuery;
+    }
   }
 
   scored.sort((a, b) => b.score - a.score);
-  const top = scored.slice(0, 6).map(({ item }) => ({
+  const top = scored.slice(0, 8).map(({ item }) => ({
     id: item.id,
     name: item.name,
     slug: item.slug,
     sku: item.sku,
     price: item.price,
+    original_price: item.original_price || null,
     stock_quantity: item.stock_quantity,
     low_stock_threshold: 5,
     is_active: true,
     is_featured: false,
     is_bestseller: false,
     image_url: item.image_url,
-    category: item.categoryName ? { id: '', name: item.categoryName, slug: '', display_order: 0, is_active: true, is_featured: false } : null,
+    category: item.categoryName
+      ? { id: '', name: item.categoryName, slug: item.categorySlug || '', display_order: 0, is_active: true, is_featured: false }
+      : null,
   })) as Product[];
 
-  return { results: top, total: scored.length };
+  return { results: top, total: scored.length, matchedCategories, didYouMean };
+}
+
+function renderHighlightedTitle(text: string, query: string) {
+  const tokens = Array.from(
+    new Set(
+      normalizeSearchStr(query)
+        .split(' ')
+        .flatMap(t => [t, stemWord(t)])
+        .filter(t => t.length >= 2)
+    )
+  );
+  if (tokens.length === 0) return text;
+  const escaped = tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="bg-amber-200/75 text-black px-0.5 rounded-xs font-bold">
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
 }
 
 export default function Header() {
   const router = useRouter();
-  const { cartCount, setIsCartOpen } = useCart();
+  const { cartCount, setIsCartOpen, addToCart } = useCart();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [liveResults, setLiveResults] = useState<Product[]>([]);
   const [liveTotal, setLiveTotal] = useState(0);
+  const [matchedCategories, setMatchedCategories] = useState<SearchCategoryItem[]>([]);
+  const [didYouMean, setDidYouMean] = useState<string | null>(null);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [selectedIdx, setSelectedIdx] = useState(-1);
   const [searching, setSearching] = useState(false);
   const [hasCustomLogo, setHasCustomLogo] = useState<boolean>(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const prefetchedProductSlugsRef = useRef<Set<string>>(new Set());
+
+  const saveRecentSearch = (term: string) => {
+    const clean = term.trim();
+    if (clean.length < 2 || typeof window === 'undefined') return;
+    setRecentSearches((prev) => {
+      const next = [clean, ...prev.filter(x => x.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
+      try {
+        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    try {
+      localStorage.removeItem(RECENT_SEARCHES_KEY);
+    } catch {}
+  };
 
   const prefetchProduct = (slug: string) => {
     if (!slug || prefetchedProductSlugsRef.current.has(slug)) return;
@@ -158,6 +276,15 @@ export default function Header() {
       .catch(() => {
         setHasCustomLogo(false);
       });
+
+    // Load saved recent searches from localStorage
+    try {
+      const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRecentSearches(parsed.slice(0, 6));
+      }
+    } catch {}
 
     // Dynamically load configured featured categories for the header navigation bar
     fetch('/api/header-categories')
@@ -201,29 +328,36 @@ export default function Header() {
   // Instant client-side search when index is cached; fast API fallback while warming
   useEffect(() => {
     const q = searchQuery.trim();
+    setSelectedIdx(-1);
     if (!isSearchOpen || q.length < 2) {
       setLiveResults([]);
       setLiveTotal(0);
+      setMatchedCategories([]);
+      setDidYouMean(null);
       setSearching(false);
       return;
     }
 
-    if (cachedClientSearchIndex) {
-      const { results, total } = searchLocalIndex(cachedClientSearchIndex, q);
+    if (cachedClientSearchBundle) {
+      const { results, total, matchedCategories: cats, didYouMean: dym } = searchLocalIndex(cachedClientSearchBundle, q);
       setLiveResults(results);
       setLiveTotal(total);
+      setMatchedCategories(cats);
+      setDidYouMean(dym);
       setSearching(false);
       return;
     }
 
     let cancelled = false;
     setSearching(true);
-    ensureClientSearchIndex().then((items) => {
+    ensureClientSearchIndex().then((bundle) => {
       if (cancelled) return;
-      if (items.length > 0) {
-        const { results, total } = searchLocalIndex(items, q);
+      if (bundle.items.length > 0) {
+        const { results, total, matchedCategories: cats, didYouMean: dym } = searchLocalIndex(bundle, q);
         setLiveResults(results);
         setLiveTotal(total);
+        setMatchedCategories(cats);
+        setDidYouMean(dym);
       }
       setSearching(false);
     });
@@ -235,9 +369,29 @@ export default function Header() {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchQuery.trim()) {
+    if (selectedIdx >= 0 && liveResults[selectedIdx]) {
+      const target = liveResults[selectedIdx];
+      saveRecentSearch(searchQuery.trim());
       setIsSearchOpen(false);
-      router.push(`/shop?search=${encodeURIComponent(searchQuery.trim())}`);
+      router.push(`/product/${target.slug}`);
+      return;
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim();
+      saveRecentSearch(q);
+      setIsSearchOpen(false);
+      router.push(`/shop?search=${encodeURIComponent(q)}`);
+    }
+  };
+
+  const handleSearchInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (liveResults.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSelectedIdx(prev => (prev + 1) % liveResults.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedIdx(prev => (prev <= 0 ? liveResults.length - 1 : prev - 1));
     }
   };
 
@@ -308,6 +462,7 @@ export default function Header() {
                     placeholder="Search products, categories, SKU or Bangla keywords..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={handleSearchInputKeyDown}
                     className="w-full bg-white pl-9 pr-8 py-2 border border-neutral-300 rounded text-sm text-black placeholder:text-neutral-400 focus:outline-hidden focus:border-black"
                   />
                   {searchQuery && (
@@ -340,6 +495,65 @@ export default function Header() {
               </button>
             </div>
 
+            {/* Quick Recent & Popular Suggestions when query is empty/short */}
+            {searchQuery.trim().length < 2 && (
+              <div className="mt-2 bg-white border border-neutral-200 rounded-lg shadow-lg p-3.5 space-y-3">
+                {recentSearches.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                      <span className="flex items-center gap-1">
+                        <History className="w-3 h-3" /> Recent Searches
+                      </span>
+                      <button
+                        type="button"
+                        onClick={clearRecentSearches}
+                        className="text-[10px] font-semibold text-neutral-400 hover:text-black"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {recentSearches.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onClick={() => setSearchQuery(term)}
+                          className="px-2.5 py-1 bg-neutral-100 hover:bg-black hover:text-white rounded-full text-xs text-neutral-700 transition-colors cursor-pointer"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                    <Sparkles className="w-3 h-3" /> Popular Searches
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {POPULAR_SEARCHES.map((term) => (
+                      <button
+                        key={term}
+                        type="button"
+                        onClick={() => setSearchQuery(term)}
+                        className="px-2.5 py-1 border border-neutral-200 hover:border-black hover:bg-neutral-50 rounded-full text-xs text-neutral-800 transition-colors cursor-pointer"
+                      >
+                        {term}
+                      </button>
+                    ))}
+                    <Link
+                      href="/deal/dregital-mega-sale"
+                      onClick={() => setIsSearchOpen(false)}
+                      className="px-2.5 py-1 bg-red-50 border border-red-200 text-red-700 hover:bg-red-600 hover:text-white rounded-full text-xs font-semibold transition-colors"
+                    >
+                      Mega Sale Deals
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Instant Live Search Results Dropdown */}
             {searchQuery.trim().length >= 2 && (
               <div className="mt-2 bg-white border border-neutral-200 rounded-lg shadow-lg overflow-hidden">
@@ -349,62 +563,159 @@ export default function Header() {
                     <span>Searching catalog...</span>
                   </div>
                 ) : liveResults.length === 0 ? (
-                  <div className="p-4 text-center text-xs text-neutral-500">
-                    No matching products found for &ldquo;{searchQuery.trim()}&rdquo;.
+                  <div className="p-5 text-center space-y-3">
+                    <p className="text-xs text-neutral-500">
+                      No matching products found for &ldquo;{searchQuery.trim()}&rdquo;. Try one of these:
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      {POPULAR_SEARCHES.slice(0, 5).map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onClick={() => setSearchQuery(term)}
+                          className="px-2.5 py-1 bg-neutral-100 hover:bg-black hover:text-white rounded-full text-xs text-neutral-700 transition-colors cursor-pointer"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   <>
+                    {/* Fuzzy Correction & Matching Categories Bar */}
+                    {(didYouMean || matchedCategories.length > 0) && (
+                      <div className="px-3 py-2 bg-neutral-50 border-b border-neutral-200 space-y-1.5">
+                        {didYouMean && (
+                          <p className="text-[11px] text-neutral-600">
+                            Showing closest matches for{' '}
+                            <button
+                              type="button"
+                              onClick={() => setSearchQuery(didYouMean)}
+                              className="font-bold text-black underline hover:no-underline cursor-pointer"
+                            >
+                              {didYouMean}
+                            </button>
+                          </p>
+                        )}
+                        {matchedCategories.length > 0 && (
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 flex items-center gap-1">
+                              <Tag className="w-3 h-3" /> Categories:
+                            </span>
+                            {matchedCategories.map((cat) => (
+                              <Link
+                                key={cat.id}
+                                href={`/category/${cat.slug}`}
+                                onClick={() => setIsSearchOpen(false)}
+                                className="px-2 py-0.5 bg-white border border-neutral-200 hover:border-black rounded text-[11px] font-semibold text-neutral-800 transition-colors"
+                              >
+                                {cat.name} →
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="divide-y divide-neutral-100 max-h-[60vh] overflow-y-auto">
-                      {liveResults.map((p) => (
-                        <Link
-                          key={p.id}
-                          href={`/product/${p.slug}`}
-                          onMouseEnter={() => prefetchProduct(p.slug)}
-                          onTouchStart={() => prefetchProduct(p.slug)}
-                          onFocus={() => prefetchProduct(p.slug)}
-                          onClick={() => setIsSearchOpen(false)}
-                          className="flex items-center gap-3 p-2.5 sm:p-3 hover:bg-neutral-50 transition-colors"
-                        >
-                          <div className="w-11 h-11 rounded bg-neutral-100 border border-neutral-200 overflow-hidden shrink-0">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={getProductPrimaryImage(p)}
-                              alt={p.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover"
-                              onError={handleProductImageError}
-                            />
+                      {liveResults.map((p, idx) => {
+                        const isHighlighted = idx === selectedIdx;
+                        const hasDiscount = Boolean(p.original_price && p.original_price > p.price);
+                        const discountPct = hasDiscount
+                          ? Math.round(((p.original_price! - p.price) / p.original_price!) * 100)
+                          : 0;
+                        return (
+                          <div
+                            key={p.id}
+                            className={`flex items-center gap-2.5 p-2.5 sm:p-3 transition-colors ${
+                              isHighlighted ? 'bg-neutral-100' : 'hover:bg-neutral-50'
+                            }`}
+                          >
+                            <Link
+                              href={`/product/${p.slug}`}
+                              onMouseEnter={() => {
+                                setSelectedIdx(idx);
+                                prefetchProduct(p.slug);
+                              }}
+                              onTouchStart={() => prefetchProduct(p.slug)}
+                              onFocus={() => prefetchProduct(p.slug)}
+                              onClick={() => {
+                                saveRecentSearch(searchQuery.trim());
+                                setIsSearchOpen(false);
+                              }}
+                              className="flex items-center gap-3 flex-1 min-w-0"
+                            >
+                              <div className="w-11 h-11 rounded bg-neutral-100 border border-neutral-200 overflow-hidden shrink-0">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={getProductPrimaryImage(p)}
+                                  alt={p.name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                  onError={handleProductImageError}
+                                />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <p className="text-xs sm:text-sm font-semibold text-neutral-900 truncate">
+                                  {renderHighlightedTitle(p.name, didYouMean || searchQuery)}
+                                </p>
+                                <div className="flex items-center gap-2 text-[11px] text-neutral-500">
+                                  {p.category?.name && (
+                                    <span className="truncate">{p.category.name}</span>
+                                  )}
+                                  {discountPct > 0 && (
+                                    <span className="px-1.5 py-0.2 bg-red-50 text-red-600 font-bold rounded text-[10px]">
+                                      -{discountPct}%
+                                    </span>
+                                  )}
+                                  {p.stock_quantity <= 0 && (
+                                    <span className="text-red-600 font-semibold">Out of Stock</span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="text-xs sm:text-sm font-bold text-black block">
+                                  {formatPrice(p.price)}
+                                </span>
+                                {hasDiscount && (
+                                  <span className="text-[10px] text-neutral-400 line-through block leading-none">
+                                    {formatPrice(p.original_price!)}
+                                  </span>
+                                )}
+                              </div>
+                            </Link>
+
+                            {p.stock_quantity > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  addToCart(p, 1);
+                                }}
+                                title="Quick Add to Bag"
+                                aria-label={`Add ${p.name} to bag`}
+                                className="p-2 rounded-lg border border-neutral-200 hover:border-black hover:bg-black hover:text-white text-neutral-700 transition-colors shrink-0 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs sm:text-sm font-semibold text-neutral-900 truncate">
-                              {p.name}
-                            </p>
-                            <div className="flex items-center gap-2 text-[11px] text-neutral-500">
-                              {p.category?.name && (
-                                <span className="truncate">{p.category.name}</span>
-                              )}
-                              {p.stock_quantity <= 0 && (
-                                <span className="text-red-600 font-semibold">Out of Stock</span>
-                              )}
-                            </div>
-                          </div>
-                          <span className="text-xs sm:text-sm font-bold text-black shrink-0">
-                            {formatPrice(p.price)}
-                          </span>
-                        </Link>
-                      ))}
+                        );
+                      })}
                     </div>
                     <button
                       type="button"
                       onClick={() => {
-                        const q = searchQuery.trim();
+                        const q = (didYouMean || searchQuery).trim();
+                        saveRecentSearch(q);
                         setIsSearchOpen(false);
                         router.push(`/shop?search=${encodeURIComponent(q)}`);
                       }}
-                      className="w-full bg-neutral-50 hover:bg-neutral-100 border-t border-neutral-200 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-black flex items-center justify-center gap-1.5 transition-colors"
+                      className="w-full bg-neutral-50 hover:bg-neutral-100 border-t border-neutral-200 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
-                      <span>View all {liveTotal} results for &ldquo;{searchQuery.trim()}&rdquo;</span>
+                      <span>View all {liveTotal} results for &ldquo;{(didYouMean || searchQuery).trim()}&rdquo;</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </>

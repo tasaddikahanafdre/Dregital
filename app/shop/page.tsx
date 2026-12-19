@@ -5,7 +5,7 @@ import ShopClient from './ShopClient';
 export const revalidate = 0;
 
 interface ShopPageProps {
-  searchParams: Promise<{ search?: string; category?: string; sortBy?: string }>;
+  searchParams: Promise<{ search?: string; category?: string; sortBy?: string; inStock?: string; onSale?: string }>;
 }
 
 export default async function ShopPage({ searchParams }: ShopPageProps) {
@@ -13,11 +13,15 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
   const search = sp?.search?.trim() || '';
   const category = sp?.category?.trim() || '';
   const sortBy = sp?.sortBy?.trim() || 'newest';
+  const inStock = sp?.inStock === 'true';
+  const onSale = sp?.onSale === 'true';
 
   const [productsResult, categories] = await Promise.all([
     db.getProducts({
       search: search || undefined,
       categorySlug: category || undefined,
+      inStock,
+      onSale,
       sortBy: (search && sortBy === 'newest' ? 'relevance' : sortBy) as any,
       limit: 35,
       offset: 0,
@@ -42,10 +46,13 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
       <ShopClient
         initialProducts={summaryProducts}
         initialTotal={productsResult.total}
+        initialDidYouMean={productsResult.didYouMean || null}
         initialCategories={categories}
         initialSearch={search}
         initialCategory={category}
         initialSortBy={sortBy}
+        initialInStock={inStock}
+        initialOnSale={onSale}
       />
     </Suspense>
   );

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { normalizeSearchStr, stemWord, getTokenVariants, damerauDistance } from '@/lib/search';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +47,9 @@ export async function GET(
     const dealCategoryMap = new Map<string, { id: string; name: string; slug: string }>();
     const allDealItems = deal.products || [];
 
+    const normQ = searchQ ? normalizeSearchStr(searchQ) : '';
+    const tokens = normQ ? normQ.split(' ').filter(Boolean) : [];
+
     const filteredDealEntries = allDealItems.filter(dp => {
       const product = productMap.get(dp.product_id);
       if (!product) return false;
@@ -62,11 +66,19 @@ export async function GET(
         return false;
       }
 
-      if (searchQ) {
-        const hay = `${product.name} ${product.sku || ''} ${product.category?.name || ''}`.toLowerCase();
-        if (!searchQ.split(/\s+/).every(tok => hay.includes(tok))) {
+      if (tokens.length > 0) {
+        const hay = normalizeSearchStr(`${product.name} ${product.sku || ''} ${product.model_number || ''} ${product.category?.name || ''}`);
+        const hayWords = hay.split(' ').filter(Boolean);
+        const matchesAll = tokens.every(tok => {
+          const variants = getTokenVariants(tok);
+          if (variants.some(v => hay.includes(v))) return true;
+          if (tok.length >= 4) {
+            const maxDist = tok.length >= 6 ? 2 : 1;
+            return hayWords.some(w => Math.abs(w.length - tok.length) <= maxDist && damerauDistance(tok, w, maxDist) <= maxDist);
+          }
           return false;
-        }
+        });
+        if (!matchesAll) return false;
       }
 
       return true;

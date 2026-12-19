@@ -9,25 +9,34 @@ import { Product, Category } from '@/lib/types';
 interface ShopClientProps {
   initialProducts: Product[];
   initialTotal: number;
+  initialDidYouMean?: string | null;
   initialCategories: Category[];
   initialSearch?: string;
   initialCategory?: string;
   initialSortBy?: string;
+  initialInStock?: boolean;
+  initialOnSale?: boolean;
 }
+
+const SHOP_SUGGESTIONS = ['Smart Watch', 'Earbuds', 'LED Lamp', 'Travel Bag', 'Mini Fan', 'Vacuum Flask'];
 
 export default function ShopClient({
   initialProducts,
   initialTotal,
+  initialDidYouMean = null,
   initialCategories,
   initialSearch = '',
   initialCategory = '',
   initialSortBy = 'newest',
+  initialInStock = false,
+  initialOnSale = false,
 }: ShopClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [totalProducts, setTotalProducts] = useState(initialTotal);
+  const [didYouMean, setDidYouMean] = useState<string | null>(initialDidYouMean);
   const [categories] = useState<Category[]>(initialCategories);
   const [loading, setLoading] = useState(false);
 
@@ -36,19 +45,27 @@ export default function ShopClient({
   const [searchInput, setSearchInput] = useState(initialSearch);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [sortBy, setSortBy] = useState(initialSortBy);
+  const [inStockOnly, setInStockOnly] = useState(initialInStock);
+  const [onSaleOnly, setOnSaleOnly] = useState(initialOnSale);
 
   const isFirstRender = useRef(true);
-  const lastFetchedKey = useRef(`${initialSearch}::${initialCategory}::${initialSortBy}`);
+  const lastFetchedKey = useRef(
+    `${initialSearch}::${initialCategory}::${initialSortBy}::${initialInStock}::${initialOnSale}`
+  );
 
   // Keep filters synced when URL searchParams change (e.g. header search navigation)
   useEffect(() => {
     const urlSearch = searchParams.get('search') || '';
     const urlCat = searchParams.get('category') || '';
     const urlSort = searchParams.get('sortBy') || 'newest';
+    const urlStock = searchParams.get('inStock') === 'true';
+    const urlSale = searchParams.get('onSale') === 'true';
     setSearch(urlSearch);
     setSearchInput(urlSearch);
     setSelectedCategory(urlCat);
     setSortBy(urlSort);
+    setInStockOnly(urlStock);
+    setOnSaleOnly(urlSale);
   }, [searchParams]);
 
   // Debounce on-page search input into active search query
@@ -61,7 +78,7 @@ export default function ShopClient({
 
   // Fetch products only when filters differ from SSR initial state
   useEffect(() => {
-    const currentKey = `${search}::${selectedCategory}::${sortBy}`;
+    const currentKey = `${search}::${selectedCategory}::${sortBy}::${inStockOnly}::${onSaleOnly}`;
     if (isFirstRender.current) {
       isFirstRender.current = false;
       if (currentKey === lastFetchedKey.current) return;
@@ -76,7 +93,21 @@ export default function ShopClient({
     params.set('summary', 'true');
     if (search) params.set('search', search);
     if (selectedCategory) params.set('category', selectedCategory);
+    if (inStockOnly) params.set('inStock', 'true');
+    if (onSaleOnly) params.set('onSale', 'true');
     if (sortBy) params.set('sortBy', search && sortBy === 'newest' ? 'relevance' : sortBy);
+
+    // Sync URL query params without triggering extra navigation/scroll
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams();
+      if (search) urlParams.set('search', search);
+      if (selectedCategory) urlParams.set('category', selectedCategory);
+      if (sortBy && sortBy !== 'newest') urlParams.set('sortBy', sortBy);
+      if (inStockOnly) urlParams.set('inStock', 'true');
+      if (onSaleOnly) urlParams.set('onSale', 'true');
+      const qs = urlParams.toString();
+      window.history.replaceState(null, '', qs ? `/shop?${qs}` : '/shop');
+    }
 
     fetch(`/api/products?${params.toString()}`, { signal: controller.signal })
       .then(res => res.json())
@@ -84,6 +115,7 @@ export default function ShopClient({
         if (data && Array.isArray(data.products)) {
           setProducts(data.products);
           setTotalProducts(typeof data.total === 'number' ? data.total : data.products.length);
+          setDidYouMean(data.didYouMean || null);
         }
       })
       .catch(err => {
@@ -96,13 +128,15 @@ export default function ShopClient({
       });
 
     return () => controller.abort();
-  }, [search, selectedCategory, sortBy]);
+  }, [search, selectedCategory, sortBy, inStockOnly, onSaleOnly]);
 
   const handleResetFilters = () => {
     setSearch('');
     setSearchInput('');
     setSelectedCategory('');
     setSortBy('newest');
+    setInStockOnly(false);
+    setOnSaleOnly(false);
     router.push('/shop');
   };
 
@@ -194,7 +228,29 @@ export default function ShopClient({
             )}
           </form>
 
-          <div className="flex items-center justify-between sm:justify-end gap-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => setInStockOnly(prev => !prev)}
+              className={`px-2.5 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer ${
+                inStockOnly
+                  ? 'bg-black text-white border-black'
+                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-black'
+              }`}
+            >
+              In Stock
+            </button>
+            <button
+              type="button"
+              onClick={() => setOnSaleOnly(prev => !prev)}
+              className={`px-2.5 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer ${
+                onSaleOnly
+                  ? 'bg-red-600 text-white border-red-600'
+                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-red-600'
+              }`}
+            >
+              On Sale
+            </button>
             <span className="text-neutral-500">
               {loading ? 'Loading...' : `${totalProducts.toLocaleString()} ${totalProducts === 1 ? 'product' : 'products'}${search ? ` for "${search}"` : ''}`}
             </span>
@@ -212,6 +268,22 @@ export default function ShopClient({
           </div>
         </div>
 
+        {didYouMean && !loading && totalProducts > 0 && (
+          <div className="bg-neutral-50 border border-neutral-200 rounded-lg px-3.5 py-2 text-xs text-neutral-600 flex items-center gap-1.5">
+            <span>Showing closest matches for</span>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchInput(didYouMean);
+                setSearch(didYouMean);
+              }}
+              className="font-bold text-black underline hover:no-underline cursor-pointer"
+            >
+              {didYouMean}
+            </button>
+          </div>
+        )}
+
         {/* Product Grid Area */}
         <div>
           {loading ? (
@@ -223,13 +295,15 @@ export default function ShopClient({
               categorySlug={selectedCategory || undefined}
               search={search || undefined}
               sortBy={search && sortBy === 'newest' ? 'relevance' : sortBy || undefined}
+              inStock={inStockOnly || undefined}
+              onSale={onSaleOnly || undefined}
               batchSize={35}
               gridClassName="grid grid-cols-2 gap-3 sm:gap-6 lg:gap-8"
               gridSectionClassName="w-full"
               buttonSectionClassName="w-full flex justify-center pt-8 sm:pt-10 pb-4"
               emptyState={
-                <div className="w-full border border-black rounded-xl p-12 sm:p-20 text-center bg-white shadow-xs">
-                  <div className="max-w-md mx-auto space-y-3">
+                <div className="w-full border border-black rounded-xl p-10 sm:p-16 text-center bg-white shadow-xs">
+                  <div className="max-w-md mx-auto space-y-4">
                     <h3 className="text-lg sm:text-2xl font-bold tracking-tight text-black">
                       {search || selectedCategory
                         ? `No products found${search ? ` for "${search}"` : ''}`
@@ -237,10 +311,28 @@ export default function ShopClient({
                     </h3>
                     <p className="text-xs sm:text-sm text-neutral-500 font-light leading-relaxed">
                       {search || selectedCategory
-                        ? 'Try checking your spelling, using fewer keywords, or clearing active filters.'
+                        ? 'Try checking your spelling, turning off filters, or try one of these popular searches:'
                         : 'Our catalog is being prepared. Check back shortly for new product additions.'}
                     </p>
-                    {(search || selectedCategory) && (
+                    <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                      {SHOP_SUGGESTIONS.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory('');
+                            setInStockOnly(false);
+                            setOnSaleOnly(false);
+                            setSearchInput(term);
+                            setSearch(term);
+                          }}
+                          className="px-3 py-1 bg-neutral-100 hover:bg-black hover:text-white rounded-full text-xs font-medium text-neutral-700 transition-colors cursor-pointer"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                    </div>
+                    {(search || selectedCategory || inStockOnly || onSaleOnly) && (
                       <div className="pt-2">
                         <button
                           onClick={handleResetFilters}

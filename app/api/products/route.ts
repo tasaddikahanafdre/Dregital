@@ -8,6 +8,8 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get('search') || undefined;
     const featured = searchParams.get('featured') === 'true';
     const bestseller = searchParams.get('bestseller') === 'true';
+    const inStock = searchParams.get('inStock') === 'true';
+    const onSale = searchParams.get('onSale') === 'true';
     const includeInactive = searchParams.get('includeInactive') === 'true';
     const minPrice = searchParams.get('minPrice') ? Number(searchParams.get('minPrice')) : undefined;
     const maxPrice = searchParams.get('maxPrice') ? Number(searchParams.get('maxPrice')) : undefined;
@@ -26,6 +28,8 @@ export async function GET(request: NextRequest) {
       search,
       featured,
       bestseller,
+      inStock,
+      onSale,
       includeInactive,
       minPrice,
       maxPrice,
@@ -59,7 +63,7 @@ export async function GET(request: NextRequest) {
           : null,
       }));
       return NextResponse.json(
-        { products: summaryProducts, total: result.total },
+        { products: summaryProducts, total: result.total, didYouMean: result.didYouMean || null },
         {
           headers: includeInactive
             ? { 'Cache-Control': 'no-store' }

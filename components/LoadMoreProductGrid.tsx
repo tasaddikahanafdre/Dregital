@@ -11,6 +11,8 @@ interface LoadMoreProductGridProps {
   categorySlug?: string;
   search?: string;
   sortBy?: string;
+  inStock?: boolean;
+  onSale?: boolean;
   excludeInitialIds?: boolean;
   batchSize?: number;
   gridClassName: string;
@@ -27,6 +29,8 @@ export default function LoadMoreProductGrid({
   categorySlug,
   search,
   sortBy,
+  inStock,
+  onSale,
   excludeInitialIds = false,
   batchSize = DEFAULT_BATCH_SIZE,
   gridClassName,
@@ -56,7 +60,7 @@ export default function LoadMoreProductGrid({
     setHasMore(initialProducts.length < totalCount);
     setLoading(false);
     setError(null);
-  }, [initialProducts, totalCount, categorySlug, search, sortBy, excludeInitialIds]);
+  }, [initialProducts, totalCount, categorySlug, search, sortBy, inStock, onSale, excludeInitialIds]);
 
   const handleLoadMore = async () => {
     if (loading || !hasMore) return;
@@ -74,6 +78,8 @@ export default function LoadMoreProductGrid({
       if (categorySlug) params.set('category', categorySlug);
       if (search) params.set('search', search);
       if (sortBy) params.set('sortBy', sortBy);
+      if (inStock) params.set('inStock', 'true');
+      if (onSale) params.set('onSale', 'true');
 
       const res = await fetch(`/api/products?${params.toString()}`);
       if (!res.ok) {
